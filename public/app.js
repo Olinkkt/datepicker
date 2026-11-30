@@ -131,8 +131,12 @@ async function submitting(form, errorEl, action) {
 function route() {
   leaveCouple();
   const match = location.hash.match(/^#\/p\/([A-Za-z0-9]+)/);
-  if (match) openCouple(match[1].toUpperCase());
-  else renderLanding();
+  if (match) {
+    openCouple(match[1].toUpperCase());
+  } else {
+    renderLanding();
+    if (location.hash === '#/kod') document.getElementById('code')?.focus();
+  }
 }
 
 window.addEventListener('hashchange', route);
@@ -163,7 +167,7 @@ function renderLanding() {
     h('p', { class: 'muted' }, 'Vytvoř pár a pošli odkaz svému protějšku.'),
     h('label', { for: 'name' }, 'Jak ti říkají?'),
     h('input', { id: 'name', name: 'name', maxlength: 40, autocomplete: 'given-name', placeholder: 'Třeba Anna', required: true }),
-    h('button', { type: 'submit', class: 'btn primary' }, 'Vytvořit pár'),
+    h('button', { type: 'submit', class: 'btn primary go' }, 'Vytvořit pár'),
     createError,
   );
 
@@ -187,7 +191,7 @@ function renderLanding() {
     h('p', { class: 'muted' }, 'Vlož kód nebo celý odkaz, který ti přišel.'),
     h('label', { for: 'code' }, 'Kód páru'),
     h('input', { id: 'code', name: 'code', autocomplete: 'off', autocapitalize: 'characters', placeholder: 'Např. K7QX2MPA', required: true }),
-    h('button', { type: 'submit', class: 'btn' }, 'Připojit se'),
+    h('button', { type: 'submit', class: 'btn go' }, 'Připojit se'),
     joinError,
   );
 
@@ -214,6 +218,7 @@ function renderLanding() {
       h('li', null, h('span', null, h('strong', null, 'Zaklikej'), ', kdy nemůžeš – nebo kdy to záleží.')),
       h('li', null, h('span', null, h('strong', null, 'Podívejte se'), ' na dny, kdy můžete oba.')),
     ),
+    h('p', { class: 'muted center small' }, h('a', { href: 'index.html' }, 'Jak to funguje')),
   );
 }
 
@@ -369,7 +374,7 @@ function renderWho() {
     h('p', { class: 'muted' }, 'Napiš své jméno a pak zaklikej, kdy nemůžeš.'),
     h('label', { for: 'name' }, 'Jak ti říkají?'),
     h('input', { id: 'name', name: 'name', maxlength: 40, autocomplete: 'given-name', required: true }),
-    h('button', { type: 'submit', class: 'btn primary' }, 'Připojit se'),
+    h('button', { type: 'submit', class: 'btn primary go' }, 'Připojit se'),
     error,
   );
 

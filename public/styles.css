@@ -3,7 +3,7 @@
   --bg: #faf6f3;
   --surface: #ffffff;
   --ink: #2b2024;
-  --muted: #74636a;
+  --muted: #5a4a50;
   --line: #eadfe2;
   --accent: #c8375a;
   --accent-ink: #ffffff;
@@ -14,10 +14,13 @@
   --both: #3a9d66;
   --blocked: #ddd2d6;
   --error: #b3261e;
-  --radius: 14px;
+  --radius: 24px;
+  --r-md: 16px;
+  --r-sm: 10px;
   --shadow: 0 1px 2px rgb(60 20 35 / 6%), 0 4px 16px rgb(60 20 35 / 6%);
-  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
-  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --display: 'Instrument Sans', system-ui, sans-serif;
+  --sans: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'DM Mono', ui-monospace, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -63,10 +66,11 @@ h1,
 h2,
 h3 {
   margin: 0;
-  line-height: 1.2;
-  font-family: var(--serif);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  line-height: 1.1;
+  font-family: var(--display);
+  font-weight: 500;
+  font-stretch: 96%;
+  letter-spacing: -0.028em;
 }
 
 h1 {
@@ -94,7 +98,7 @@ input {
   min-height: 44px;
   padding: 0.625rem 0.75rem;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   background: var(--bg);
   color: var(--ink);
   font: inherit;
@@ -114,7 +118,7 @@ button {
 }
 
 label {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .app {
@@ -186,7 +190,7 @@ label {
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
   cursor: pointer;
   user-select: none;
@@ -201,6 +205,22 @@ label {
 .btn.big {
   min-height: 56px;
   font-size: 1.125rem;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+/* forward actions carry the landing page's arrow */
+.btn.go::after {
+  content: '→';
+  transition: transform 150ms ease-out;
+}
+
+@media (hover: hover) {
+  .btn.go:not(:disabled):hover::after {
+    transform: translateX(3px);
+  }
 }
 
 .btn:disabled {
@@ -284,7 +304,7 @@ label {
   align-items: center;
   color: var(--ink);
   text-decoration: none;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .steps {
@@ -314,7 +334,7 @@ label {
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 500;
   font-size: 0.875rem;
 }
 
@@ -337,9 +357,10 @@ label {
   align-items: center;
   gap: 0.375rem;
   color: var(--ink);
-  font-family: var(--serif);
+  font-family: var(--display);
   font-size: 1.25rem;
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -0.02em;
   text-decoration: none;
 }
 
@@ -381,7 +402,7 @@ label {
 }
 
 .code {
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--mono);
   letter-spacing: 0.08em;
   color: var(--ink);
 }
@@ -400,7 +421,7 @@ label {
   border: 0;
   border-radius: 999px;
   background: none;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted);
   cursor: pointer;
 }
@@ -442,7 +463,7 @@ label {
   background: none;
   color: var(--muted);
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -540,7 +561,7 @@ button.day-head {
 }
 
 .dname {
-  font-weight: 700;
+  font-weight: 500;
   font-size: 0.875rem;
 }
 
@@ -694,7 +715,7 @@ button.hour-head {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 @media (min-width: 640px) {
@@ -736,11 +757,13 @@ button.hour-head {
 }
 
 .best-wd {
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .best-num {
-  font-family: var(--serif);
+  font-family: var(--display);
+  font-weight: 500;
+  letter-spacing: -0.02em;
   font-size: 1.5rem;
   line-height: 1.1;
 }
@@ -752,7 +775,7 @@ button.hour-head {
   background: var(--cell);
   color: var(--muted);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .best-body {
@@ -764,7 +787,7 @@ button.hour-head {
 
 .best-time {
   font-size: 1.125rem;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -782,7 +805,7 @@ button.hour-head {
   padding: 0.125rem 0.625rem;
   border-radius: 999px;
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .badge.free {

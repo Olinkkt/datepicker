@@ -38,8 +38,23 @@ Settings, via environment variables:
 
 ## How it's built
 
-- `server.js` starts the server; `src/app.js` is the JSON API, static file serving and input validation.
+- `server.js` starts the server; `src/app.js` is the JSON API, static file serving, input validation and the
+  Content Security Policy.
+- `public/index.html` and `public/landing.css` are the landing page. `public/app.html` is the app itself;
+  old invite links to `/#/p/CODE` are forwarded there by `public/redirect.js`.
 - `public/planner.js` is the scheduling logic (shared by the browser and the tests).
-- `public/app.js` and `public/styles.css` are the UI, written in plain JavaScript with no build step.
+- `public/app.js` and `public/styles.css` are the app's UI, written in plain JavaScript with no build step.
 
 There are no accounts: anyone with a couple's link can see and edit it, so treat the link like a password.
+
+## Landing page design
+
+The landing page was built with the [taste-skill](https://github.com/Leonxlnx/taste-skill) design kit
+(MIT licence, in `public/assets/LICENSE-taste-skill.txt`):
+
+- `public/assets/` holds the kit's files, copied unchanged. Don't edit them; the kit's checks compare them
+  with the original. Page-specific styles go in `public/landing.css`.
+- The page loads Google Fonts and runs two tiny inline scripts. The CSP in `src/app.js` allows those scripts
+  by hash, and `npm test` fails if an inline script in `public/*.html` changes without its hash being updated.
+- The kit's tooling writes to `.taste-skill/` (screenshots, check state, Chrome profiles), which is
+  git-ignored. The server never serves dotfiles or dot-folders.
