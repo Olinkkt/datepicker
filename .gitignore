@@ -1,0 +1,86 @@
+# --- Private notes ---
+IDEAS.md
+NOTES.md
+TODO.local.md
+*.private.md
+
+# --- Secrets: env files ---
+.env
+.env.*
+!.env.example
+!.env.sample
+*.env
+
+# --- Secrets: keys, certificates, credentials ---
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.jks
+*.keystore
+*.mobileprovision
+id_rsa*
+id_ed25519*
+credentials.json
+service-account*.json
+*-service-account.json
+secrets.json
+secrets.*.json
+*.secret
+*.secrets
+.secrets/
+secrets/
+api_keys.*
+apikeys.*
+
+# --- Firebase / Google config ---
+google-services.json
+GoogleService-Info.plist
+.firebaserc.local
+firebase-debug.log
+
+# --- Local tool / editor settings ---
+.claude/settings.local.json
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.local
+*.local.*
+
+# --- Supabase / Vercel / Netlify local state ---
+supabase/.temp/
+supabase/.branches/
+.vercel/
+.netlify/
+
+# --- Dependencies & build output ---
+node_modules/
+dist/
+build/
+.next/
+out/
+.expo/
+.cache/
+coverage/
+
+# --- Logs & OS junk ---
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Databases & dumps ---
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
