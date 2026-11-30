@@ -7,6 +7,8 @@ The app is in Czech and called **Kebábkův date picker**.
 ## What works now
 
 - **Create a couple** and send the link (or the 8-character code) to the other person.
+- **Your pair and groups**: the home page lists the couple(s), friend groups and double dates you've joined in this
+  browser, with the next agreed date and how many proposals wait for your answer.
 - **Friend groups**: on the home page pick *Skupina přátel* instead of *Pár* (optional name, up to 8 people).
   Everything works as for a couple, but decisions go by majority: an idea is a match when more than half want it,
   and a proposed date is set once more than half say yes (a couple still needs both, since that is the majority

@@ -232,8 +232,7 @@ route();
 
 function renderLanding() {
   document.title = 'Kebábkův date picker';
-  const lastCode = storage.get('last');
-  const lastNames = storage.get('last-names');
+  const spaces = h('div', { class: 'my-spaces', 'aria-live': 'polite' });
 
   const createError = h('p', { class: 'error', role: 'alert' });
   const createLead = h('p', { class: 'muted' }, 'Vytvoř pár a pošli odkaz svému protějšku.');
@@ -310,13 +309,7 @@ function renderLanding() {
       h('h1', null, 'Kebábkův date picker'),
       h('p', { class: 'lead' }, 'Každý napíše, kdy nemůže. Kalendář vám ukáže dny, kdy to vyjde oběma.'),
     ),
-    lastCode &&
-      h(
-        'a',
-        { class: 'card continue', href: `#/p/${lastCode}` },
-        h('span', null, 'Pokračovat', lastNames ? h('strong', null, ` · ${lastNames}`) : null),
-        h('span', { 'aria-hidden': 'true' }, '→'),
-      ),
+    spaces,
     h('div', { class: 'two-up' }, createForm, joinForm),
     h(
       'ol',
@@ -329,6 +322,91 @@ function renderLanding() {
   );
   enterOnce();
   showLogout(logoutLink);
+  showMySpaces(spaces);
+}
+
+// ---------------------------------------------------------------- your pair and groups (on the landing)
+
+/** Every couple, group and double date this browser has joined: the "who am I" keys it keeps. */
+function joinedSpaces() {
+  const found = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      const match = key?.match(/^kdy-na-rande:me:([A-Z0-9]+)$/);
+      if (match) found.push({ code: match[1], memberId: localStorage.getItem(key) });
+    }
+  } catch {
+    /* private mode: nothing remembered */
+  }
+  return found;
+}
+
+async function showMySpaces(holder) {
+  const joined = joinedSpaces();
+  if (!joined.length) return;
+  holder.append(h('p', { class: 'muted small' }, 'Načítám tvoje páry a skupiny…'));
+  const results = await Promise.all(
+    joined.map(async ({ code, memberId }) => {
+      try {
+        const { couple } = await api(`/couples/${code}`);
+        const me = couple.members.find((m) => m.id === memberId);
+        return me ? { couple, me } : null;
+      } catch (err) {
+        if (err.status === 404) storage.set(`me:${code}`, null); // a space that no longer exists
+        return null;
+      }
+    }),
+  );
+  if (!holder.isConnected) return; // the page moved on meanwhile
+  const found = results.filter(Boolean).sort((a, b) => spaceTitle(a.couple).localeCompare(spaceTitle(b.couple), 'cs'));
+  const pairs = found.filter((x) => kindOf(x.couple) === COUPLE);
+  const groups = found.filter((x) => kindOf(x.couple) !== COUPLE);
+  holder.replaceChildren();
+  if (!found.length) return;
+  if (pairs.length) holder.append(spaceSection(pairs.length > 1 ? 'Tvoje páry' : 'Tvůj pár', pairs));
+  if (groups.length) holder.append(spaceSection('Tvoje skupiny', groups));
+  holder.classList.add('is-in');
+}
+
+function spaceSection(title, items) {
+  return h('section', { class: 'space-section' }, h('h2', null, title), h('ul', { class: 'space-list' }, items.map(spaceItem)));
+}
+
+const SPACE_KIND = { [GROUP]: 'Skupina', [DOUBLE]: 'Dvojité rande' };
+
+function peopleCount(n) {
+  if (n === 1) return '1 člověk';
+  return n < 5 ? `${n} lidi` : `${n} lidí`;
+}
+
+function spaceItem({ couple, me: mine }) {
+  const kind = kindOf(couple);
+  const today = dateKey(new Date());
+  const next = plansOf(couple).find((p) => p.status === ACCEPTED && p.date >= today);
+  const waiting = plansOf(couple).filter((p) => p.status === PROPOSED && p.date >= today && p.by !== mine.id && !answersOf(p)[mine.id]).length;
+  const alone = kind === COUPLE ? couple.members.length < 2 : kind === DOUBLE ? (couple.links ?? []).length < 2 : couple.members.length < 2;
+  const title = spaceTitle(couple) || (kind === GROUP ? 'Nová skupina' : 'Nový pár');
+  const details = [];
+  if (kind !== COUPLE) details.push(peopleCount(couple.members.length));
+  if (alone) details.push(kind === COUPLE ? 'čeká na protějšek' : kind === DOUBLE ? 'čeká na druhý pár' : 'čeká na ostatní');
+  if (next) details.push(`rande ${DAY_SHORT[weekday(parseDateKey(next.date))]} ${fmtDate(parseDateKey(next.date))}: ${next.text}`);
+  return h(
+    'li',
+    null,
+    h(
+      'a',
+      { class: 'card space-link', href: `#/p/${couple.code}` },
+      h(
+        'span',
+        { class: 'space-link__main' },
+        h('span', { class: 'space-link__title' }, kind === COUPLE ? null : h('span', { class: 'chip' }, SPACE_KIND[kind]), h('strong', null, title)),
+        h('span', { class: 'muted small' }, [`jako ${mine.name}`, ...details].join(' · ')),
+      ),
+      waiting ? h('span', { class: 'badge maybe' }, waiting === 1 ? 'Návrh pro tebe' : `${waiting} návrhy pro tebe`) : null,
+      h('span', { class: 'space-link__go', 'aria-hidden': 'true' }, '→'),
+    ),
+  );
 }
 
 /** "Odhlásit se", only when the app is behind a password. */
