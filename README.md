@@ -88,4 +88,79 @@ reachable from the internet, so the password and cookie are not sent in the clea
   build step. Its first screen is where you create a couple or join one with a code.
 - `public/planner.js` is the scheduling logic (shared by the browser and the tests).
 
-There are no accounts: anyone with a couple's link can see and edit it, so treat the link like a password.
+There are no accounts: anyone with a couple's link (and the password) can see and edit it, so treat the link
+like a password. See [Security](#security) for what that means in practice.
+
+## Security
+
+This app is built for a few people who trust each other, behind one shared password. It has no user accounts.
+A security review of commit `234bf0f` (code reading only; the issues were not reproduced by running an attack)
+found no critical problems, two medium ones and a few smaller ones. They are listed below so they can be fixed
+or knowingly accepted. None of them can be used without the shared password.
+
+### What is protected
+
+- **Password gate**: before the password, the server sends only the self-contained login page; every other
+  address returns that same page and every API call returns 401. Password and session checks take the same time
+  whether they match or not.
+- **Content Security Policy**: strict, with no inline code in the app; the login page's inline style and script
+  are allowed only by their exact hashes.
+- **Static files**: dotfiles, dot-folders and path traversal are refused.
+- **Input**: names, notes, ideas and titles are length-limited and cleaned; couple lookups use own properties
+  only, so names like `__proto__` find nothing.
+- **No XSS found**: the frontend builds pages from plain text (`textContent` and DOM nodes) and never inserts
+  HTML. Text in the `.ics` calendar export is escaped.
+- **Codes**: couple, group and double-date codes are random (8 characters from a 32-letter alphabet).
+- **Secrets**: the password lives only in `.env`, which git ignores; the git history contains no secrets (the
+  only password in the repository is a made-up one in a test).
+
+### Known risks
+
+**Medium: joining a double date reveals the other couple's private code.** A double date's data includes
+`links` (both couples' codes) and a `from` code on every member (`syncDouble` and `out()` in `src/app.js`). So
+once couples A and B share a double date, A can read B's code, open B's own page with B's private ideas, votes
+and plans, act there as B's members (see the next risk), and keep that access for good.
+*Fix:* never send `links` or `from` to the browser. Give the double date its own member ids, or an opaque
+identifier per linked couple, and resolve them to the real couples on the server only.
+
+**Medium: nothing proves which member you are.** Editing a schedule, voting, proposing, accepting or deleting
+plans and deleting ideas only check the `memberId` sent with the request (`memberOf`). Every member's id is in
+the couple data that anyone with the couple's code gets. So anyone with the code (and the shared password) can
+act as any member: accept a date for the partner, or rewrite the partner's week.
+*Fix:* when someone joins, give them a secret token, keep it in their browser, and check it on every action.
+The public member id can stay as it is.
+
+**Low: the login attempt limit can be bypassed.** In `createGate`, the "10 wrong tries" check runs before the
+request body is read, and a failure is counted only afterwards, so many guesses sent at once all pass the check
+before any is counted. Behind a reverse proxy or tunnel every visitor has the proxy's IP address, so ten wrong
+guesses would lock everyone out for 15 minutes.
+*Fix:* count the attempt before reading the body; behind a proxy, take the client IP from the proxy's header
+(and only from a proxy you trust).
+
+**Low: everyone shares one login cookie that never changes.** The session cookie is derived from the password
+alone, so every user has the same one. Logging out only deletes it from that browser; a stolen cookie keeps
+working until the password changes.
+*Fix:* issue a random session id per login, keep it on the server, and delete it on logout.
+
+**Low: no password by default.** With `APP_PASSWORD` empty or missing, the whole app is open; the server only
+prints a warning. Always set it when the app is reachable from outside your computer.
+*Fix:* refuse to start without a password unless a setting explicitly allows it.
+
+**Low: no limits on creating data.** A signed-in user can create any number of couples, groups and double dates,
+and each double date adds an entry to an unbounded list on the couple (`linkCouple`). The data file is kept in
+memory and rewritten in full, so this can grow it without bound.
+*Fix:* cap creations per client and time window, and cap the number of double dates per couple.
+
+**Minor:**
+- The `Secure` cookie flag trusts the client's `X-Forwarded-Proto` header. *Fix:* trust it only from a known
+  proxy, or set `Secure` from configuration.
+- No `Strict-Transport-Security` (HSTS) header. *Fix:* send it when the app runs behind `https`.
+- JSON endpoints don't check `Content-Type`; this is safe today only because the cookie is `SameSite=Lax`.
+  *Fix:* reject non-JSON bodies on JSON endpoints.
+
+### Until these are fixed
+
+- Share a couple's, group's or double date's link only with people you would trust with everything in it.
+- Use double dates only with a couple you trust: they can reach your couple's own page.
+- Set `APP_PASSWORD`, and use `https` (for example a tunnel) whenever the app is reachable from outside your home
+  network.
