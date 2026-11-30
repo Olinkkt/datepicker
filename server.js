@@ -11,7 +11,7 @@ const store = await createStore(dataFile);
 const server = http.createServer(createApp(store));
 
 server.listen(port, () => {
-  console.log(`Kdy na rande? běží na http://localhost:${port}`);
+  console.log(`Kebábkův date picker běží na http://localhost:${port}`);
 });
 
 async function shutdown() {

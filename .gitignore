@@ -87,3 +87,6 @@ desktop.ini
 
 # --- App data (names and schedules of real people) ---
 data/
+
+# --- taste-skill design tooling (gate state, screenshots, Chrome profiles) ---
+.taste-skill/

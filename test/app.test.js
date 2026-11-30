@@ -1,6 +1,10 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { createApp, createStore } from '../src/app.js';
 
 let server;
@@ -93,4 +97,32 @@ test('serves the app but not files outside public/', async () => {
   assert.match(script.headers.get('content-type'), /text\/javascript/);
   assert.equal((await api('/%2e%2e/package.json')).status, 404);
   assert.equal((await api('/..%5cpackage.json')).status, 404);
+});
+
+test('never serves dotfiles or dot-folders', async () => {
+  assert.equal((await api('/.taste-skill/gate.json')).status, 404);
+  assert.equal((await api('/.env')).status, 404);
+  assert.equal((await api('/assets/.hidden/x.js')).status, 404);
+});
+
+test('the landing page and the app are both served', async () => {
+  for (const page of ['/', '/app.html']) {
+    const res = await api(page);
+    assert.equal(res.status, 200, page);
+    assert.match(res.headers.get('content-type'), /text\/html/);
+  }
+});
+
+test('every inline script in public/*.html is allowed by its hash in the CSP', async () => {
+  const csp = (await api('/')).headers.get('content-security-policy');
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+  const pages = (await readdir(dir)).filter((f) => f.endsWith('.html'));
+  assert.ok(pages.length >= 2);
+  for (const page of pages) {
+    const html = await readFile(path.join(dir, page), 'utf8');
+    for (const [, code] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      const hash = `'sha256-${createHash('sha256').update(code, 'utf8').digest('base64')}'`;
+      assert.ok(csp.includes(hash), `${page}: inline script ${code.slice(0, 40)}… needs ${hash} in the CSP`);
+    }
+  }
 });

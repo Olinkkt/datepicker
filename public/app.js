@@ -141,7 +141,7 @@ route();
 // ---------------------------------------------------------------- landing
 
 function renderLanding() {
-  document.title = 'Kdy na rande?';
+  document.title = 'Kebábkův date picker';
   const lastCode = storage.get('last');
   const lastNames = storage.get('last-names');
 
@@ -196,7 +196,7 @@ function renderLanding() {
       'header',
       { class: 'hero' },
       heart('hero-heart'),
-      h('h1', null, 'Kdy na rande?'),
+      h('h1', null, 'Kebábkův date picker'),
       h('p', { class: 'lead' }, 'Každý si zakliká, kdy nemůže. My vám ukážeme dny, kdy to vyjde oběma.'),
     ),
     lastCode &&
@@ -304,7 +304,7 @@ function renderProblem(title, message) {
 
 function render() {
   if (!view?.couple) return;
-  document.title = `${namesLabel(view.couple.members)} · Kdy na rande?`;
+  document.title = `${namesLabel(view.couple.members)} · Kebábkův date picker`;
   if (!view.meId) renderWho();
   else renderCouple();
 }
@@ -394,7 +394,7 @@ function topbar() {
   return h(
     'header',
     { class: 'topbar' },
-    h('a', { href: '#/', class: 'brand' }, heart(), 'Kdy na rande?'),
+    h('a', { href: '#/', class: 'brand' }, heart(), 'Kebábkův date picker'),
     mine
       ? h(
           'div',
@@ -460,7 +460,7 @@ function inviteCard() {
     ? h('button', {
         type: 'button',
         class: 'btn',
-        onclick: () => navigator.share({ title: 'Kdy na rande?', text: 'Zaklikej, kdy nemůžeš, ať najdeme den na rande.', url: link }).catch(() => {}),
+        onclick: () => navigator.share({ title: 'Kebábkův date picker', text: 'Zaklikej, kdy nemůžeš, ať najdeme den na rande.', url: link }).catch(() => {}),
       }, 'Sdílet')
     : null;
 

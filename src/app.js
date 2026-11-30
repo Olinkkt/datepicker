@@ -28,11 +28,27 @@ const CONTENT_TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
+// The landing page (built with the taste-skill kit) needs Google Fonts, inline style attributes and
+// two tiny inline scripts in <head>; those are allowed by hash only. test/app.test.js checks that every
+// inline script in public/*.html has its hash here.
+export const INLINE_SCRIPT_HASHES = [
+  "'sha256-tLacyvDXM7iOBdrKicHZHGDOpIjXw5dTwO25l/lTFaI='", // hero entrance: html.m-enter
+  "'sha256-1bYHHe3SE5ji7T/2HhIPPaOd3hoICy83QpaTDL+iRYk='", // moments guard: html.mo-js
+];
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    `script-src 'self' ${INLINE_SCRIPT_HASHES.join(' ')}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data:",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
 };
 
 class HttpError extends Error {
@@ -231,6 +247,8 @@ async function serveStatic(req, res, pathname) {
     throw new HttpError(400, 'Neplatná adresa.');
   }
   if (rel.endsWith('/')) rel += 'index.html';
+  // never serve dotfiles or dot-folders (tool output such as .taste-skill/, editor files)
+  if (rel.split(/[\\/]/).some((part) => part.startsWith('.'))) throw new HttpError(404, 'Nenalezeno.');
   const file = path.resolve(PUBLIC_DIR, `.${rel}`);
   if (!file.startsWith(PUBLIC_DIR + path.sep)) throw new HttpError(404, 'Nenalezeno.');
 

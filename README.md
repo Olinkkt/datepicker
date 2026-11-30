@@ -2,7 +2,7 @@
 
 A simple datepicker. Just add two users, connect them and pick your dates. Input your schedule and see the best day you're both available. Input your date ideas and swipe on them.
 
-The app is in Czech: **Kdy na rande?**
+The app is in Czech and called **Kebábkův date picker**.
 
 ## What works now
 
