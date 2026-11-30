@@ -126,3 +126,48 @@ test('the partner can answer with another date', async () => {
   const plans = counter.body.couple.plans;
   assert.deepEqual(plans.map((p) => [p.date, p.by === tomas ? 'T' : 'A', p.status]), [[dayKey(2), 'A', 'declined'], [dayKey(4), 'T', 'proposed']]);
 });
+
+test('agreed date nights export as calendar events; proposals do not', async () => {
+  const { code, anna, tomas } = await matched();
+  const propose = (body) => api(`/api/couples/${code}/plans`, 'POST', body);
+  const timed = (await propose({ memberId: anna, ideaId: 's03', date: dayKey(3), time: 1080 })).body.plan;
+  const raw = (path) => fetch(base + path).then(async (res) => ({ status: res.status, type: res.headers.get('content-type'), disposition: res.headers.get('content-disposition'), text: await res.text() }));
+
+  assert.equal((await raw(`/api/couples/${code}/plans/${timed.id}/calendar.ics`)).status, 409, 'not agreed yet');
+  await api(`/api/couples/${code}/plans/${timed.id}`, 'PUT', { memberId: tomas, answer: 'accepted' });
+
+  const one = await raw(`/api/couples/${code}/plans/${timed.id}/calendar.ics`);
+  assert.equal(one.status, 200);
+  assert.match(one.type, /^text\/calendar/);
+  assert.match(one.disposition, new RegExp(`filename="rande-${dayKey(3)}\.ics"`));
+  const ymd = dayKey(3).replaceAll('-', '');
+  for (const line of ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', `UID:${timed.id}@kebabkuv-date-picker`, `DTSTART:${ymd}T180000`, `DTEND:${ymd}T200000`, 'SUMMARY:Rande: Kino', 'TRIGGER:-PT1H', 'END:VCALENDAR']) {
+    assert.ok(one.text.split('\r\n').includes(line), line);
+  }
+  assert.ok(one.text.split('\r\n').every((l) => Buffer.byteLength(l) <= 75), 'long lines are folded');
+
+  // a whole-day one, and a proposal that stays out of the file
+  await api(`/api/couples/${code}/members/${anna}/votes/s01`, 'PUT', { vote: 'yes' });
+  await api(`/api/couples/${code}/members/${tomas}/votes/s01`, 'PUT', { vote: 'yes' });
+  const allDay = (await propose({ memberId: tomas, ideaId: 's01', date: dayKey(5) })).body.plan;
+  await api(`/api/couples/${code}/plans/${allDay.id}`, 'PUT', { memberId: anna, answer: 'accepted' });
+  await propose({ memberId: anna, ideaId: 's03', date: dayKey(8) });
+
+  const all = await raw(`/api/couples/${code}/calendar.ics`);
+  assert.equal(all.text.match(/BEGIN:VEVENT/g).length, 2);
+  assert.ok(all.text.includes(`DTSTART;VALUE=DATE:${dayKey(5).replaceAll('-', '')}`));
+  assert.ok(!all.text.includes(dayKey(8).replaceAll('-', '')), 'the proposal is not in it');
+});
+
+test('long Czech titles are folded without breaking a letter and read back the same', async () => {
+  const { calendarFile } = await import('../src/ics.js');
+  const text = 'Večeře na lodi, pak procházka; "a" zmrzlina\\ '.repeat(4).trim();
+  const file = calendarFile([{ id: 'x', text, date: '2026-12-24', time: 1170 }], 'Anna a Tomáš');
+  const lines = file.split('\r\n');
+  assert.ok(lines.every((l) => Buffer.byteLength(l) <= 75));
+  const unfolded = file.replace(/\r\n /g, '');
+  const summary = unfolded.split('\r\n').find((l) => l.startsWith('SUMMARY:'));
+  const back = summary.slice('SUMMARY:'.length).replace(/\\([\\;,])/g, '$1');
+  assert.equal(back, `Rande: ${text}`);
+  assert.ok(unfolded.includes('DTSTART:20261224T193000') && unfolded.includes('DTEND:20261224T213000'));
+});

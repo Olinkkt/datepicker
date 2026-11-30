@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
+import { calendarFile } from './ics.js';
 import {
   ACCEPTED, DECLINED, MAX_IDEA, MAX_IDEAS, MAX_PLANS, NO, PROPOSED, YES, cleanIdea, hasIdea, isStarterId, matchesOf,
 } from '../public/ideas.js';
@@ -332,6 +333,24 @@ async function handleApi(req, res, url, store) {
     return sendJson(res, 201, { plan, couple });
   }
 
+  // GET /api/couples/:code/calendar.ics: every agreed date night from today on, for a phone's calendar
+  if (parts.length === 4 && parts[3] === 'calendar.ics' && req.method === 'GET') {
+    ensureIdeas(couple);
+    const agreed = couple.plans
+      .filter((p) => p.status === ACCEPTED && p.date >= dayKeyFromNow(-1))
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? -1) - (b.time ?? -1));
+    return sendCalendar(res, agreed, couple, 'rande.ics');
+  }
+
+  // GET /api/couples/:code/plans/:id/calendar.ics: one agreed date night (only agreed ones go to a calendar)
+  if (parts.length === 6 && parts[3] === 'plans' && parts[5] === 'calendar.ics' && req.method === 'GET') {
+    ensureIdeas(couple);
+    const plan = couple.plans.find((p) => p.id === parts[4]);
+    if (!plan) throw new HttpError(404, 'Tenhle plán už tu není.');
+    if (plan.status !== ACCEPTED) throw new HttpError(409, 'Do kalendáře jdou jen domluvená rande.');
+    return sendCalendar(res, [plan], couple, `rande-${plan.date}.ics`);
+  }
+
   // PUT /api/couples/:code/plans/:id  { memberId, answer: 'accepted' | 'declined' }: only the one it was proposed to
   if (parts.length === 5 && parts[3] === 'plans' && req.method === 'PUT') {
     const body = await readJson(req);
@@ -505,6 +524,16 @@ async function readJson(req) {
 function sendJson(res, status, body, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS, ...headers });
   res.end(JSON.stringify(body));
+}
+
+function sendCalendar(res, plans, couple, filename) {
+  res.writeHead(200, {
+    'Content-Type': 'text/calendar; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+    ...SECURITY_HEADERS,
+  });
+  res.end(calendarFile(plans, couple.members.map((m) => m.name).join(' a ')));
 }
 
 function redirect(res, location, headers = {}) {
