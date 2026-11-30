@@ -28,6 +28,10 @@ The app is in Czech and called **Kebábkův date picker**.
   of the page saying whether the calendar shows you both free then, and answers **Jdu do toho**, **Jiný den**
   (a counter-proposal) or **Ne**. The one waiting is told the answer. Agreed dates get a filled dot in the
   calendar, proposals a ring, and both are listed under **Naplánovaná rande**.
+- **Společná hudba** (shared music taste): each of you connects Spotify and/or Apple Music, and the app shows the
+  songs and artists you both have, with a rough taste score. Songs match across services (by ISRC, or by title
+  and artist). Neither of you sees the other's whole library, only what you share. Needs setting up first, see
+  [Music](#music-spotify-and-apple-music).
 - Saving happens on its own; a small message at the bottom says when changes are saved or a save failed.
 
 Schedules saved by the first version (hour slots) are converted automatically when the server starts; the
@@ -51,6 +55,25 @@ Settings, via environment variables:
 | `DATA_FILE` | `data/db.json`  | Where couples and schedules live |
 
 `data/` is git-ignored because it holds people's names and schedules.
+
+### Music: Spotify and Apple Music
+
+Both are off until configured. Copy `.env.example` to `.env` (git-ignored) and fill in what you use; the server
+reads it on start.
+
+- **Spotify** (free): create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard),
+  put its Client ID in `SPOTIFY_CLIENT_ID`, and add the redirect URI to the app exactly as the server uses it
+  (default `http://127.0.0.1:3000/api/music/spotify/callback`). Spotify accepts only `https` addresses or a
+  loopback IP, so the default works on the computer running the server; for your partner's phone the app has to
+  run on an `https` address and `SPOTIFY_REDIRECT_URI` must point there. In development mode, add both of your
+  Spotify accounts under *User Management*, otherwise Spotify refuses the sign-in. No client secret is needed
+  (PKCE), and no Spotify token is stored: the songs are read once per connect.
+- **Apple Music** (needs a paid Apple Developer Program membership): create a Media ID and a key with MusicKit,
+  download the `.p8` key into `secrets/` (git-ignored) and set `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` and
+  `APPLE_MUSIC_PRIVATE_KEY_FILE`. The browser loads Apple's MusicKit script only when someone connects.
+
+What is read: Spotify top songs and artists plus up to 1000 liked songs; Apple Music up to 1000 library songs,
+recently played songs and heavy-rotation artists. Only title, artist, ISRC and a link are kept.
 
 ## How it's built
 
