@@ -45,7 +45,9 @@ test('the login page loads nothing else: inline style and script, allowed by the
   const refs = [...page.text.matchAll(/(?:src|href|action)="([^"]*)"/g)].map((m) => m[1]);
   assert.ok(refs.every((ref) => ref === '/login' || ref.startsWith('data:')), refs.join(' '));
   assert.doesNotMatch(page.text, /fonts\.googleapis|<link rel="stylesheet"|<script [^>]*src=/);
-  const hash = (tag) => `'sha256-${createHash('sha256').update(page.text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1]).digest('base64')}'`;
+  // what the browser hashes: line endings normalised to LF (a Windows checkout has CRLF in the file)
+  assert.ok(!page.text.includes('\r'), 'served with LF line endings, so the hashes below are what the browser computes');
+  const hash = (tag) => `'sha256-${createHash('sha256').update(page.text.replace(/\r\n?/g, '\n').match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1]).digest('base64')}'`;
   assert.match(page.csp, /^default-src 'none'/);
   assert.ok(page.csp.includes(`style-src ${hash('style')}`));
   assert.ok(page.csp.includes(`script-src ${hash('script')}`));

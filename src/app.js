@@ -146,7 +146,9 @@ const LOGIN_MAX_FAILS = 10;
  * It lives in src/, so it is never served as a file.
  */
 const LOGIN_PAGE = (() => {
-  const html = readFileSync(new URL('./login-page.html', import.meta.url), 'utf8');
+  // Browsers turn CRLF into LF before hashing inline code, and a Windows checkout gives the file CRLF:
+  // serve and hash LF, or the hashes never match and the page loses its style and script.
+  const html = readFileSync(new URL('./login-page.html', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
   const hash = (tag) => {
     const body = html.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1];
     return `'sha256-${createHash('sha256').update(body).digest('base64')}'`;
