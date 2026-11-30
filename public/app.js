@@ -1044,7 +1044,13 @@ function calendarCard() {
     h(
       'div',
       { class: 'cal-layout' },
-      h('div', { class: 'cal-main' }, legend(), h('div', { id: 'cal-grid' }, calendarGrid())),
+      h(
+        'div',
+        { class: 'cal-main' },
+        legend(),
+        h('div', { id: 'cal-grid' }, calendarGrid()),
+        h('div', { id: 'cal-export', class: 'cal-export' }, calendarExport()),
+      ),
       h(
         'div',
         { class: 'cal-side' },
@@ -1058,7 +1064,7 @@ function calendarCard() {
 
 /** Redraw what the schedules decide (the month, the best days, the chosen day's summary), never a field. */
 function refreshCalendar() {
-  const parts = [['cal-grid', calendarGrid], ['best-days', bestDays], ['day-summary', daySummary]];
+  const parts = [['cal-grid', calendarGrid], ['cal-export', calendarExport], ['best-days', bestDays], ['day-summary', daySummary]];
   for (const [id, draw] of parts) {
     const el = document.getElementById(id);
     if (!el) continue;
@@ -1908,10 +1914,29 @@ function plansList() {
   return [
     h('h3', null, 'Naplánovaná rande'),
     h('ul', { class: 'plans-list' }, list.map(planItem)),
-    list.filter((p) => p.status === ACCEPTED).length > 1
-      ? h('a', { class: 'link small plans-all', href: `api/couples/${view.code}/calendar.ics` }, 'Všechna domluvená rande do kalendáře')
-      : null,
   ];
+}
+
+/** Under the calendar: every agreed date from today on, into the phone's calendar in one go. */
+function calendarExport() {
+  const agreed = upcomingPlans().filter((p) => p.status === ACCEPTED).length;
+  if (!agreed) return [];
+  return [
+    h('a', { class: 'btn cal-export__btn', href: `api/couples/${view.code}/calendar.ics` }, calendarIcon(), 'Do kalendáře'),
+    h('span', { class: 'muted small' }, 'Všechna domluvená rande'),
+  ];
+}
+
+function calendarIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'cal-icon');
+  const shape = document.createElementNS(ns, 'path');
+  shape.setAttribute('d', 'M7 3v3M17 3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM12 12v5M9.5 14.5h5');
+  svg.append(shape);
+  return svg;
 }
 
 const EVENT_MINUTES = 120; // as long as in src/ics.js: a date with a start time goes in for two hours

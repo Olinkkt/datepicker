@@ -1827,8 +1827,26 @@ html:has(dialog.onboarding[open]) {
   }
 }
 
-.plans-all {
-  justify-self: start;
+/* under the calendar: all agreed dates into a phone's calendar at once */
+.cal-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.cal-export:empty {
+  display: none;
+}
+
+.cal-icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 @media (prefers-reduced-motion: reduce) {

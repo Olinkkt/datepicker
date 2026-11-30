@@ -32,7 +32,8 @@ The app is in Czech and called **Kebábkův date picker**.
   calendar, proposals a ring, and both are listed under **Naplánovaná rande**.
 - **Agreed dates into your phone's calendar**: each agreed ("Domluveno") date has **Do kalendáře** (a calendar
   file for Apple Calendar, Outlook and others, with a reminder an hour before) and **Google** (a pre-filled Google
-  Calendar event); with two or more there is one file for all of them. Proposals never go into a calendar.
+  Calendar event). The **Do kalendáře** button under the calendar imports all agreed dates at once.
+  Proposals never go into a calendar.
   A date with a time goes in for two hours, a date without one as an all-day event.
 - Saving happens on its own; a small message at the bottom says when changes are saved or a save failed.
 
