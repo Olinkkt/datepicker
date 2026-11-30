@@ -76,3 +76,53 @@ test('ideas and votes are checked', async () => {
   assert.deepEqual(removed.body.couple.ideas, []);
   assert.equal(removed.body.couple.votes[tomas][idea.id], undefined, 'its votes go with it');
 });
+
+const dayKey = (offset) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+async function matched() {
+  const p = await pair();
+  for (const who of [p.anna, p.tomas]) await api(`/api/couples/${p.code}/members/${who}/votes/s03`, 'PUT', { vote: 'yes' });
+  return p;
+}
+
+test('a matched idea can be proposed for a date and the partner answers it', async () => {
+  const { code, anna, tomas } = await matched();
+  const propose = (body) => api(`/api/couples/${code}/plans`, 'POST', body);
+
+  assert.equal((await propose({ memberId: anna, ideaId: 's05', date: dayKey(3) })).status, 409, 'not a match');
+  assert.equal((await propose({ memberId: anna, ideaId: 's03', date: dayKey(-3) })).status, 400, 'in the past');
+  assert.equal((await propose({ memberId: anna, ideaId: 's03', date: '2026-02-30x' })).status, 400);
+  assert.equal((await propose({ memberId: anna, ideaId: 's03', date: dayKey(3), time: 1440 })).status, 400);
+
+  const made = await propose({ memberId: anna, ideaId: 's03', date: dayKey(3), time: 1080 });
+  assert.equal(made.status, 201);
+  const { plan } = made.body;
+  assert.deepEqual([plan.text, plan.date, plan.time, plan.by, plan.status], ['Kino', dayKey(3), 1080, anna, 'proposed']);
+  assert.equal((await propose({ memberId: tomas, ideaId: 's03', date: dayKey(3) })).status, 409, 'already there');
+
+  const answer = (who, a) => api(`/api/couples/${code}/plans/${plan.id}`, 'PUT', { memberId: who, answer: a });
+  assert.equal((await answer(anna, 'accepted')).status, 403, 'the proposer does not answer');
+  assert.equal((await answer(tomas, 'maybe')).status, 400);
+  const yes = await answer(tomas, 'accepted');
+  assert.equal(yes.status, 200);
+  assert.equal(yes.body.plan.status, 'accepted');
+  assert.equal((await answer(tomas, 'declined')).status, 409, 'answered once');
+
+  assert.equal((await api(`/api/couples/${code}/plans/${plan.id}`, 'DELETE', { memberId: tomas })).status, 200);
+  assert.deepEqual((await couple(code)).plans, []);
+});
+
+test('the partner can answer with another date', async () => {
+  const { code, anna, tomas } = await matched();
+  const first = (await api(`/api/couples/${code}/plans`, 'POST', { memberId: anna, ideaId: 's03', date: dayKey(2) })).body.plan;
+  assert.equal((await api(`/api/couples/${code}/plans`, 'POST', { memberId: anna, ideaId: 's03', date: dayKey(4), replaces: first.id })).status, 409, 'not your own');
+
+  const counter = await api(`/api/couples/${code}/plans`, 'POST', { memberId: tomas, ideaId: 's03', date: dayKey(4), time: 1140, replaces: first.id });
+  assert.equal(counter.status, 201);
+  const plans = counter.body.couple.plans;
+  assert.deepEqual(plans.map((p) => [p.date, p.by === tomas ? 'T' : 'A', p.status]), [[dayKey(2), 'A', 'declined'], [dayKey(4), 'T', 'proposed']]);
+});

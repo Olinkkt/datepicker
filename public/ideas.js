@@ -57,3 +57,22 @@ export function cleanIdea(text) {
 
 const sameText = (a, b) => a.toLocaleLowerCase('cs') === b.toLocaleLowerCase('cs');
 export const hasIdea = (couple, text) => allIdeas(couple).some((i) => sameText(i.text, text));
+
+// ---------------------------------------------------------------- plans: a matched idea put on a date
+
+export const PROPOSED = 'proposed';
+export const ACCEPTED = 'accepted';
+export const DECLINED = 'declined';
+export const MAX_PLANS = 100;
+
+/** A couple's plans in date order (then time; no time comes first). */
+export function plansOf(couple) {
+  return [...(couple.plans ?? [])].sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? -1) - (b.time ?? -1));
+}
+
+/** Plans on one date, without the declined ones. */
+export const plansOn = (couple, key) => plansOf(couple).filter((p) => p.date === key && p.status !== DECLINED);
+
+/** The plan an idea is waiting on or set for from `todayKey` on, if any (a declined one does not count). */
+export const activePlanFor = (couple, ideaId, todayKey) =>
+  plansOf(couple).find((p) => p.ideaId === ideaId && p.status !== DECLINED && p.date >= todayKey) ?? null;

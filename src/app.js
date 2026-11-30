@@ -3,7 +3,9 @@ import path from 'node:path';
 import { randomInt, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
-import { MAX_IDEA, MAX_IDEAS, NO, YES, cleanIdea, hasIdea, isStarterId } from '../public/ideas.js';
+import {
+  ACCEPTED, DECLINED, MAX_IDEA, MAX_IDEAS, MAX_PLANS, NO, PROPOSED, YES, cleanIdea, hasIdea, isStarterId, matchesOf,
+} from '../public/ideas.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -135,7 +137,7 @@ async function handleApi(req, res, url, store) {
   if (parts.length === 2) {
     if (req.method !== 'POST') throw new HttpError(405, 'Tahle metoda tu není povolená.');
     const body = await readJson(req);
-    const couple = { code: newCode(couples), createdAt: new Date().toISOString(), members: [], schedules: {}, ideas: [], votes: {} };
+    const couple = { code: newCode(couples), createdAt: new Date().toISOString(), members: [], schedules: {}, ideas: [], votes: {}, plans: [] };
     const member = addMember(couple, body.name);
     couples[couple.code] = couple;
     store.save();
@@ -199,6 +201,60 @@ async function handleApi(req, res, url, store) {
     return sendJson(res, 200, { couple });
   }
 
+  // POST /api/couples/:code/plans  { memberId, ideaId, date, time?, replaces? }: propose a matched idea for a date;
+  // `replaces` answers the partner's proposal with another date
+  if (parts.length === 4 && parts[3] === 'plans' && req.method === 'POST') {
+    const body = await readJson(req);
+    const member = memberOf(couple, body.memberId);
+    ensureIdeas(couple);
+    const idea = matchesOf(couple).find((i) => i.id === body.ideaId);
+    if (!idea) throw new HttpError(409, 'Tenhle nápad zatím nechcete oba.');
+    if (typeof body.date !== 'string' || !DATE_KEY.test(body.date)) throw new HttpError(400, 'Vyber den.');
+    if (body.date < dayKeyFromNow(-1)) throw new HttpError(400, 'Tenhle den už byl.');
+    const time = body.time ?? null;
+    if (time !== null && (!Number.isInteger(time) || time < 0 || time >= DAY_MINUTES)) throw new HttpError(400, 'Neplatný čas.');
+    let replaced = null;
+    if (body.replaces !== undefined) {
+      replaced = couple.plans.find((p) => p.id === body.replaces);
+      if (!replaced || replaced.status !== PROPOSED || replaced.by === member.id) throw new HttpError(409, 'Na tenhle návrh už odpovídat nejde.');
+    }
+    couple.plans = couple.plans.filter((p) => p.date >= dayKeyFromNow(-KEEP_PAST_DAYS)); // long-past plans go
+    if (couple.plans.some((p) => p.ideaId === idea.id && p.date === body.date && p.status !== DECLINED && p !== replaced)) {
+      throw new HttpError(409, 'Tohle už v kalendáři je.');
+    }
+    if (couple.plans.length >= MAX_PLANS) throw new HttpError(413, 'Plánů je už moc. Nějaké smaž.');
+    if (replaced) Object.assign(replaced, { status: DECLINED, answeredAt: new Date().toISOString() });
+    const plan = { id: randomUUID(), ideaId: idea.id, text: idea.text, date: body.date, time, by: member.id, status: PROPOSED, at: new Date().toISOString() };
+    couple.plans.push(plan);
+    store.save();
+    return sendJson(res, 201, { plan, couple });
+  }
+
+  // PUT /api/couples/:code/plans/:id  { memberId, answer: 'accepted' | 'declined' }: only the one it was proposed to
+  if (parts.length === 5 && parts[3] === 'plans' && req.method === 'PUT') {
+    const body = await readJson(req);
+    const member = memberOf(couple, body.memberId);
+    ensureIdeas(couple);
+    const plan = couple.plans.find((p) => p.id === parts[4]);
+    if (!plan) throw new HttpError(404, 'Tenhle návrh už tu není.');
+    if (plan.by === member.id) throw new HttpError(403, 'Na vlastní návrh odpovídá ten druhý.');
+    if (plan.status !== PROPOSED) throw new HttpError(409, 'Na tenhle návrh už je odpověď.');
+    if (body.answer !== ACCEPTED && body.answer !== DECLINED) throw new HttpError(400, 'Neplatná odpověď.');
+    Object.assign(plan, { status: body.answer, answeredAt: new Date().toISOString() });
+    store.save();
+    return sendJson(res, 200, { plan, couple });
+  }
+
+  // DELETE /api/couples/:code/plans/:id  { memberId }: either of them can take a plan off the calendar
+  if (parts.length === 5 && parts[3] === 'plans' && req.method === 'DELETE') {
+    memberOf(couple, (await readJson(req)).memberId);
+    ensureIdeas(couple);
+    if (!couple.plans.some((p) => p.id === parts[4])) throw new HttpError(404, 'Tenhle plán už tu není.');
+    couple.plans = couple.plans.filter((p) => p.id !== parts[4]);
+    store.save();
+    return sendJson(res, 200, { couple });
+  }
+
   // PUT /api/couples/:code/members/:id/votes/:ideaId  { vote: 'yes' | 'no' | null }
   if (parts.length === 7 && parts[3] === 'members' && parts[5] === 'votes' && req.method === 'PUT') {
     const member = memberOf(couple, parts[4]);
@@ -225,6 +281,14 @@ function memberOf(couple, id) {
 function ensureIdeas(couple) {
   couple.ideas ??= [];
   couple.votes ??= {};
+  couple.plans ??= [];
+}
+
+/** The local date `days` days from today as YYYY-MM-DD. */
+function dayKeyFromNow(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function setVote(couple, memberId, ideaId, vote) {
