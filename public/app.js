@@ -4,7 +4,8 @@ import {
   pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
 } from './planner.js';
 import {
-  ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, deckFor, matchesOf, plansOf, plansOn, voteOf,
+  ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, answersOf, deckFor, matchesOf, needed, plansOf, plansOn,
+  voteOf, waitingOn,
 } from './ideas.js';
 
 const app = document.getElementById('app');
@@ -161,9 +162,38 @@ function relativeDay(date) {
   return `za ${diff} ${diff < 5 ? 'dny' : 'dní'}`;
 }
 
-function namesLabel(members) {
-  return members.map((m) => m.name).join(' a ');
+/** "Anna", "Anna a Tomáš", "Anna, Eva a Petr" */
+function joinNames(names) {
+  if (names.length < 2) return names.join('');
+  return `${names.slice(0, -1).join(', ')} a ${names.at(-1)}`;
 }
+
+function namesLabel(members) {
+  return joinNames(members.map((m) => m.name));
+}
+
+// a couple (2), a friend group (up to 8) or a double date (two couples)
+const COUPLE = 'couple';
+const GROUP = 'group';
+const DOUBLE = 'double';
+const MAX_MEMBERS = { [COUPLE]: 2, [GROUP]: 8 };
+const kindOf = (c) => c?.kind ?? COUPLE;
+
+/** What a space is called: its own name, "Anna a Tomáš + Eva a Petr", or the names. */
+function spaceTitle(c) {
+  if (c.title) return c.title;
+  if (kindOf(c) === DOUBLE) {
+    return (c.links ?? []).map((code) => namesLabel(c.members.filter((m) => m.from === code))).filter(Boolean).join(' + ');
+  }
+  return namesLabel(c.members);
+}
+
+const others = () => view.couple.members.filter((m) => m.id !== view.meId);
+/** "oba" for two people, "všichni" for more */
+const everyone = () => (view.couple.members.length > 2 ? 'všichni' : 'oba');
+const Everyone = () => capitalize(everyone());
+/** "Tomáš" when there is one other person, "ostatní" when there are more */
+const theOthers = () => (others().length === 1 ? others()[0].name : 'ostatní');
 
 /** "nemůžu 8:00 – 15:00 (škola)" from my side, "nemůže …" from someone else's. */
 function rangeText(r, words = MY_KIND) {
@@ -206,6 +236,22 @@ function renderLanding() {
   const lastNames = storage.get('last-names');
 
   const createError = h('p', { class: 'error', role: 'alert' });
+  const createLead = h('p', { class: 'muted' }, 'Vytvoř pár a pošli odkaz svému protějšku.');
+  const createButton = h('button', { type: 'submit', class: 'btn primary go' }, 'Vytvořit pár');
+  const titleField = h(
+    'label',
+    { class: 'field', hidden: true },
+    h('span', null, 'Název skupiny (nepovinné)'),
+    h('input', { name: 'title', maxlength: 60, placeholder: 'Třeba Holky z gymplu', autocomplete: 'off' }),
+  );
+  const pickKind = (group) => {
+    titleField.hidden = !group;
+    createLead.textContent = group ? 'Skupina pro až 8 lidí: kalendář ukáže dny, kdy můžete všichni.' : 'Vytvoř pár a pošli odkaz svému protějšku.';
+    createButton.textContent = group ? 'Vytvořit skupinu' : 'Vytvořit pár';
+  };
+  const kindOption = (value, label, checked) =>
+    h('label', { class: 'kind-option' }, h('input', { type: 'radio', name: 'kind', value, checked, onchange: () => pickKind(value === GROUP) }), h('span', null, label));
+  const kindChoice = h('div', { class: 'kind-choice', role: 'radiogroup', 'aria-label': 'Pro koho' }, kindOption(COUPLE, 'Pár', true), kindOption(GROUP, 'Skupina přátel', false));
   const createForm = h(
     'form',
     {
@@ -213,17 +259,21 @@ function renderLanding() {
       onsubmit: (e) => {
         e.preventDefault();
         submitting(createForm, createError, async () => {
-          const { couple, memberId } = await api('/couples', { method: 'POST', body: { name: createForm.name.value } });
+          const group = createForm.kind.value === GROUP;
+          const body = { name: createForm.name.value, ...(group ? { kind: GROUP, title: createForm.title.value } : {}) };
+          const { couple, memberId } = await api('/couples', { method: 'POST', body });
           storage.set(`me:${couple.code}`, memberId);
           location.hash = `#/p/${couple.code}`;
         });
       },
     },
     h('h2', null, 'Začněte spolu'),
-    h('p', { class: 'muted' }, 'Vytvoř pár a pošli odkaz svému protějšku.'),
+    kindChoice,
+    createLead,
+    titleField,
     h('label', { for: 'name' }, 'Jak ti říkají?'),
     h('input', { id: 'name', name: 'name', maxlength: 40, autocomplete: 'given-name', placeholder: 'Třeba Anna', required: true }),
-    h('button', { type: 'submit', class: 'btn primary go' }, 'Vytvořit pár'),
+    createButton,
     createError,
   );
 
@@ -370,7 +420,17 @@ function applyCouple(couple) {
     view.schedule = normalizeSchedule(couple.schedules[view.meId]);
   }
   storage.set('last', couple.code);
-  storage.set('last-names', namesLabel(couple.members));
+  storage.set('last-names', spaceTitle(couple));
+  if (kindOf(couple) === COUPLE) storage.set('last-couple', couple.code);
+  // a double date knows its people from their couples: who this browser is there, it is here too
+  if (!view.meId && kindOf(couple) === DOUBLE) {
+    const known = couple.members.find((m) => storage.get(`me:${m.from}`) === m.id);
+    if (known) {
+      view.meId = known.id;
+      storage.set(`me:${couple.code}`, known.id);
+      view.schedule = normalizeSchedule(couple.schedules[known.id]);
+    }
+  }
 }
 
 async function poll(v) {
@@ -417,10 +477,6 @@ function me() {
   return view.couple.members.find((m) => m.id === view.meId);
 }
 
-function partner() {
-  return view.couple.members.find((m) => m.id !== view.meId);
-}
-
 function people() {
   return view.couple.members.map((m) => ({
     name: m.name,
@@ -447,8 +503,12 @@ function chooseMe(memberId) {
 
 function renderWho() {
   const { members } = view.couple;
+  if (kindOf(view.couple) === DOUBLE) {
+    renderDoubleWho();
+    return;
+  }
 
-  if (members.length >= 2) {
+  if (members.length >= MAX_MEMBERS[kindOf(view.couple)]) {
     mount(
       topbar(),
       h(
@@ -476,7 +536,7 @@ function renderWho() {
         });
       },
     },
-    h('h1', null, members.length ? `${members[0].name} tě zve na plánování rande` : 'Připoj se'),
+    h('h1', null, joinHeading(members)),
     h('p', { class: 'muted' }, 'Napiš své jméno a pak, kdy obvykle nemůžeš.'),
     h('label', { for: 'name' }, 'Jak ti říkají?'),
     h('input', { id: 'name', name: 'name', maxlength: 40, autocomplete: 'given-name', required: true }),
@@ -490,12 +550,126 @@ function renderWho() {
     members.length
       ? h(
           'p',
-          { class: 'muted center' },
-          `Jsi ${members[0].name}? `,
-          h('button', { class: 'link', type: 'button', onclick: () => chooseMe(members[0].id) }, 'Pokračovat jako ' + members[0].name),
+          { class: 'muted center who-already' },
+          'Už jsi tu? ',
+          members.map((m) => h('button', { class: 'link', type: 'button', onclick: () => chooseMe(m.id) }, `Jsem ${m.name}`)),
         )
       : null,
   );
+}
+
+function joinHeading(members) {
+  if (kindOf(view.couple) === GROUP) return view.couple.title ? `Připoj se do skupiny ${view.couple.title}` : 'Připoj se do skupiny';
+  return members.length ? `${members[0].name} tě zve na plánování rande` : 'Připoj se';
+}
+
+/** A double date: the second couple joins with their couple's code; then everyone picks who they are. */
+function renderDoubleWho() {
+  const c = view.couple;
+  const parts = [topbar()];
+  if ((c.links ?? []).length < 2) {
+    const error = h('p', { class: 'error', role: 'alert' });
+    const suggested = storage.get('last-couple');
+    const form = h(
+      'form',
+      {
+        class: 'card stack',
+        onsubmit: (e) => {
+          e.preventDefault();
+          submitting(form, error, async () => {
+            const { couple } = await api(`/couples/${view.code}/couples`, { method: 'POST', body: { code: form.code.value } });
+            applyCouple(couple);
+            render();
+            if (view.meId) loadAfterJoin();
+          });
+        },
+      },
+      h('h1', null, `${spaceTitle(c)} vás zvou na dvojité rande`),
+      h('p', { class: 'muted' }, 'Připojte se jako pár: napiš kód vašeho páru (najdeš ho na stránce páru). Vaše týdny se vezmou odtamtud.'),
+      h('label', { for: 'code' }, 'Kód vašeho páru'),
+      h('input', {
+        id: 'code', name: 'code', autocomplete: 'off', autocapitalize: 'characters', placeholder: 'Např. K7QX2MPA', required: true,
+        value: suggested && !(c.links ?? []).includes(suggested) ? suggested : '',
+      }),
+      h('button', { type: 'submit', class: 'btn primary go' }, 'Připojit náš pár'),
+      error,
+    );
+    parts.push(form);
+  }
+  if (c.members.length) {
+    parts.push(
+      h(
+        'section',
+        { class: 'card stack center' },
+        h('h2', null, (c.links ?? []).length < 2 ? 'Nebo jsi už tady?' : 'Kdo jsi?'),
+        h('div', { class: 'who-buttons' }, c.members.map((m) => h('button', { class: 'btn big', type: 'button', onclick: () => chooseMe(m.id) }, m.name))),
+      ),
+    );
+  }
+  mount(...parts);
+}
+
+function loadAfterJoin() {
+  const v = view;
+  setTimeout(() => view === v && maybeOnboard(), 350);
+}
+
+// ---------------------------------------------------------------- double dates (on a couple's page)
+
+/** A couple's double dates, and starting or joining one. */
+function doubleCard() {
+  const codes = view.couple.doubles ?? [];
+  const error = h('p', { class: 'error', role: 'alert' });
+  const joinForm = h(
+    'form',
+    {
+      class: 'double-join',
+      onsubmit: (e) => {
+        e.preventDefault();
+        submitting(joinForm, error, async () => {
+          const raw = joinForm.code.value.trim();
+          const target = (raw.match(/#\/p\/([A-Za-z0-9]+)/)?.[1] ?? raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+          await api(`/couples/${target}/couples`, { method: 'POST', body: { code: view.code } });
+          storage.set(`me:${target}`, view.meId);
+          location.hash = `#/p/${target}`;
+        });
+      },
+    },
+    h('label', { for: 'double-code' }, 'Máte odkaz nebo kód od jiného páru?'),
+    h('div', { class: 'idea-form__row' },
+      h('input', { id: 'double-code', name: 'code', autocomplete: 'off', placeholder: 'Kód nebo odkaz dvojitého rande', required: true }),
+      h('button', { type: 'submit', class: 'btn' }, 'Připojit')),
+    error,
+  );
+  const list = codes.length
+    ? h('ul', { class: 'double-list' }, codes.map((code) => {
+        const label = h('span', null, `Dvojité rande · ${code}`);
+        api(`/couples/${code}`).then(({ couple }) => { label.textContent = spaceTitle(couple) || label.textContent; }).catch(() => {});
+        return h('li', null, h('a', { class: 'best__item double-link', href: `#/p/${code}` }, label, h('span', { 'aria-hidden': 'true' }, '→')));
+      }))
+    : null;
+  return h(
+    'section',
+    { class: 'card double stack', 'aria-labelledby': 'double-h' },
+    h('h2', { id: 'double-h' }, 'Dvojité rande'),
+    h('p', { class: 'muted' }, 'Naplánujte něco s jiným párem: kalendář ukáže dny, kdy můžete všichni čtyři, a nápady i rande si odhlasujete společně.'),
+    list,
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: startDouble }, 'Vytvořit dvojité rande')),
+    joinForm,
+  );
+}
+
+async function startDouble(e) {
+  const button = e.currentTarget;
+  button.disabled = true;
+  try {
+    const { couple } = await api('/couples', { method: 'POST', body: { kind: DOUBLE, from: view.code } });
+    storage.set(`me:${couple.code}`, view.meId);
+    location.hash = `#/p/${couple.code}`;
+  } catch (err) {
+    toast(err.message, 'error', 3500);
+    button.disabled = false;
+  }
 }
 
 // ---------------------------------------------------------------- main page
@@ -506,6 +680,7 @@ function topbar() {
     'header',
     { class: 'topbar' },
     h('a', { href: '#/', class: 'brand' }, heart(), 'Kebábkův date picker'),
+    kindOf(view.couple) === COUPLE ? null : spaceHeading(),
     mine
       ? h(
           'div',
@@ -517,6 +692,18 @@ function topbar() {
   );
 }
 
+function spaceHeading() {
+  const c = view.couple;
+  const mine = c.members.find((m) => m.id === view.meId);
+  return h(
+    'p',
+    { class: 'space-title' },
+    h('span', { class: 'chip' }, kindOf(c) === DOUBLE ? 'Dvojité rande' : 'Skupina'),
+    h('strong', null, spaceTitle(c) || 'Nová skupina'),
+    kindOf(c) === DOUBLE && mine?.from ? h('a', { class: 'link small', href: `#/p/${mine.from}` }, 'Zpět na váš pár') : null,
+  );
+}
+
 function renderCouple() {
   // a date that has passed since the page was opened is not shown as the chosen day
   if (parseDateKey(view.selected) < startOfDay(new Date())) view.selected = dateKey(new Date());
@@ -524,15 +711,30 @@ function renderCouple() {
   mount(
     topbar(),
     h('div', { id: 'prompts', class: 'prompts' }, promptCards()),
-    partner() ? null : inviteCard(),
+    inviteOpen() ? inviteCard() : null,
     weeklyCard(),
     calendarCard(),
     ideasCard(),
+    kindOf(view.couple) === COUPLE ? doubleCard() : null,
   );
   if (view.onboarding) drawOnboarding();
 }
 
+/** The invite stays while there is room: a couple until two, a group until eight, a double date until two couples. */
+function inviteOpen() {
+  const c = view.couple;
+  if (kindOf(c) === DOUBLE) return (c.links ?? []).length < 2;
+  return c.members.length < MAX_MEMBERS[kindOf(c)];
+}
+
+const INVITES = {
+  [COUPLE]: { title: 'Pozvi svůj protějšek', text: 'Pošli mu nebo jí tenhle odkaz. Mezitím si můžeš vyplnit svůj týden.', code: 'Kód páru' },
+  [GROUP]: { title: 'Pozvi kamarády', text: 'Pošli jim tenhle odkaz (skupina má místo pro 8 lidí). Každý si vyplní svůj týden.', code: 'Kód skupiny' },
+  [DOUBLE]: { title: 'Pozvi druhý pár', text: 'Pošli jim tenhle odkaz. Připojí se kódem svého páru a jejich týdny se vezmou odtamtud.', code: 'Kód dvojitého rande' },
+};
+
 function inviteCard() {
+  const invite = INVITES[kindOf(view.couple)];
   const link = `${location.origin}${location.pathname}#/p/${view.code}`;
   const input = h('input', { class: 'link-input', readonly: true, value: link, 'aria-label': 'Odkaz pro pozvání', onfocus: (e) => e.target.select() });
   const copyBtn = h(
@@ -564,10 +766,10 @@ function inviteCard() {
   return h(
     'section',
     { class: 'card invite stack' },
-    h('h2', null, 'Pozvi svůj protějšek'),
-    h('p', { class: 'muted' }, 'Pošli mu nebo jí tenhle odkaz. Mezitím si můžeš vyplnit svůj týden.'),
+    h('h2', null, invite.title),
+    h('p', { class: 'muted' }, invite.text),
     h('div', { class: 'copy-row' }, input, copyBtn, shareBtn),
-    h('p', { class: 'small muted' }, 'Kód páru: ', h('strong', { class: 'code' }, view.code)),
+    h('p', { class: 'small muted' }, `${invite.code}: `, h('strong', { class: 'code' }, view.code)),
   );
 }
 
@@ -909,7 +1111,7 @@ function drawOnboarding() {
     h(
       'p',
       { class: 'muted' },
-      'Napiš, kdy obvykle nemůžeš (škola, práce, trénink) a do kolika musíš být doma. Kalendář z toho pozná, kdy můžete oba. Všechno půjde později změnit.',
+      `Napiš, kdy obvykle nemůžeš (škola, práce, trénink) a do kolika musíš být doma. Kalendář z toho pozná, kdy můžete ${everyone()}. Všechno půjde později změnit.`,
     ),
     weeklyEditor({ inDialog: true }),
   ]);
@@ -928,7 +1130,7 @@ function finishOnboarding() {
   view.schedule.weekly = rangesFromRows(view.weeklyRows);
   view.schedule.weeklySet = true;
   scheduleSave();
-  const hint = partner() ? 'V kalendáři teď vidíte, kdy můžete oba.' : 'Teď pošli odkaz svému protějšku.';
+  const hint = others().length ? `V kalendáři teď vidíte, kdy můžete ${everyone()}.` : kindOf(view.couple) === COUPLE ? 'Teď pošli odkaz svému protějšku.' : 'Teď pošli odkaz ostatním.';
   closeOnboarding(() => toast(`Uloženo. ${hint}`, 'saved', 3200));
 }
 
@@ -1101,7 +1303,7 @@ function legend() {
   return h(
     'ul',
     { class: 'legend' },
-    h('li', null, h('span', { class: 'swatch free' }), together() ? 'Oba můžete' : 'Můžeš'),
+    h('li', null, h('span', { class: 'swatch free' }), together() ? `${Everyone()} můžete` : 'Můžeš'),
     h('li', null, h('span', { class: 'swatch maybe' }), 'Záleží'),
     h('li', null, h('span', { class: 'swatch busy' }), 'Nevyjde'),
     h('li', null, heart('legend-heart'), 'Nejlepší dny'),
@@ -1112,7 +1314,7 @@ function legend() {
 function statusText(plan) {
   if (plan.past) return 'už proběhlo';
   if (!plan.best) return 'nevyjde';
-  if (plan.best.status === FREE) return `${together() ? 'oba můžete' : 'můžeš'} ${timeRange(plan.best.from, plan.best.to)}`;
+  if (plan.best.status === FREE) return `${together() ? `${everyone()} můžete` : 'můžeš'} ${timeRange(plan.best.from, plan.best.to)}`;
   return `záleží, ${timeRange(plan.best.from, plan.best.to)}`;
 }
 
@@ -1186,7 +1388,7 @@ function bestDays() {
                 h(
                   'span',
                   { class: `badge ${d.status}` },
-                  d.status === FREE ? (together() ? 'Oba můžete' : 'Volno') : `Záleží na: ${d.dependsOn.map((x) => x.name).join(', ')}`,
+                  d.status === FREE ? (together() ? `${Everyone()} můžete` : 'Volno') : `Záleží na: ${d.dependsOn.map((x) => x.name).join(', ')}`,
                 ),
               ),
             ),
@@ -1218,7 +1420,7 @@ function daySummary() {
   if (!plan.best) {
     out.push(h('p', { class: 'result busy' }, together() ? 'Tenhle den to nevyjde: nemáte spolu volné ani 2 hodiny v kuse.' : 'Tenhle den nemáš volné ani 2 hodiny v kuse.'));
   } else if (plan.best.status === FREE) {
-    out.push(h('p', { class: 'result free' }, heart('result-heart'), `${together() ? 'Oba můžete' : 'Můžeš'} ${timeRange(plan.best.from, plan.best.to)}`));
+    out.push(h('p', { class: 'result free' }, heart('result-heart'), `${together() ? `${Everyone()} můžete` : 'Můžeš'} ${timeRange(plan.best.from, plan.best.to)}`));
   } else {
     out.push(h('p', { class: 'result maybe' }, `Záleží na: ${plan.best.dependsOn.map((x) => x.name).join(', ')} · ${timeRange(plan.best.from, plan.best.to)}`));
     for (const d of plan.best.dependsOn.filter((x) => x.note)) out.push(h('p', { class: 'note' }, `${d.name}: „${d.note}“`));
@@ -1408,7 +1610,7 @@ function deckView() {
         { class: 'deck-empty' },
         heart('deck-empty__heart'),
         h('p', null, h('strong', null, 'Všechno máš projeté.')),
-        h('p', { class: 'muted small' }, partner() ? `Přidej vlastní nápad, nebo počkej, co vymyslí ${partner().name}.` : 'Přidej vlastní nápad.'),
+        h('p', { class: 'muted small' }, others().length ? `Přidej vlastní nápad, nebo počkej, co vymyslí ${theOthers()}.` : 'Přidej vlastní nápad.'),
         rejected.length
           ? h('button', { type: 'button', class: 'link', onclick: reviewRejected }, `Projít znovu odmítnuté (${rejected.length})`)
           : null,
@@ -1587,7 +1789,7 @@ function ideaForm() {
           applyCouple(couple);
           input.value = '';
           refreshIdeas();
-          toast(partner() ? `Přidáno. ${partner().name} ho uvidí mezi nápady.` : 'Přidáno.', 'saved', 2400);
+          toast(others().length ? `Přidáno. ${capitalize(theOthers())} ho uvidí mezi nápady.` : 'Přidáno.', 'saved', 2400);
         });
       },
     },
@@ -1606,10 +1808,10 @@ function ideaLists() {
   view.knownMatches = matchIds;
 
   const out = [h('h3', null, 'Shody')];
-  if (!partner()) {
-    out.push(h('p', { class: 'muted small' }, 'Shody uvidíš, až se připojí tvůj protějšek a začne swipovat.'));
+  if (!others().length) {
+    out.push(h('p', { class: 'muted small' }, kindOf(view.couple) === COUPLE ? 'Shody uvidíš, až se připojí tvůj protějšek a začne swipovat.' : 'Shody uvidíš, až se připojí ostatní a začnou swipovat.'));
   } else if (!matches.length) {
-    out.push(h('p', { class: 'muted small' }, 'Zatím žádná. Když budete oba chtít stejný nápad, objeví se tady.'));
+    out.push(h('p', { class: 'muted small' }, view.couple.members.length > 2 ? 'Zatím žádná. Když bude většina chtít stejný nápad, objeví se tady.' : 'Zatím žádná. Když budete oba chtít stejný nápad, objeví se tady.'));
   } else {
     out.push(
       h(
@@ -1670,7 +1872,7 @@ function ideaLists() {
 
   // a new match: announce it once (the partner's swipe arrives with the poll)
   const newest = matches.find((i) => fresh.has(i.id));
-  if (newest) toast(`Shoda! Oba chcete: ${newest.text}`, 'match', 3500);
+  if (newest) toast(view.couple.members.length > 2 ? `Shoda! Většina chce: ${newest.text}` : `Shoda! Oba chcete: ${newest.text}`, 'match', 3500);
   return out;
 }
 
@@ -1728,7 +1930,7 @@ function calendarFit(plan) {
   if (!best) return 'Podle kalendáře to ten den nevychází.';
   const range = timeRange(best.from, best.to);
   if (plan.time != null && (plan.time < best.from || plan.time >= best.to)) return `Podle kalendáře máte ten den volno ${range}, ne v ${formatTime(plan.time)}.`;
-  if (best.status === FREE) return `Podle kalendáře tehdy oba můžete (${range}).`;
+  if (best.status === FREE) return `Podle kalendáře tehdy ${everyone()} můžete (${range}).`;
   return `Podle kalendáře záleží na: ${best.dependsOn.map((d) => d.name).join(', ')} (${range}).`;
 }
 
@@ -1737,7 +1939,7 @@ function calendarFit(plan) {
 function promptCards() {
   const today = todayKey();
   return plansOf(view.couple)
-    .filter((p) => p.status === PROPOSED && p.by !== view.meId && p.date >= today)
+    .filter((p) => p.status === PROPOSED && p.by !== view.meId && !answersOf(p)[view.meId] && p.date >= today)
     .map(proposalCard);
 }
 
@@ -1759,6 +1961,7 @@ function proposalCard(plan) {
     h('h2', { id: titleId }, plan.text),
     h('p', { class: 'proposal__when' }, planWhen(plan), h('span', { class: 'chip' }, relativeDay(date))),
     h('p', { class: 'muted small' }, calendarFit(plan)),
+    view.couple.members.length > 2 ? h('p', { class: 'small' }, tally(plan)) : null,
     view.counter === plan.id
       ? planForm({
           idea: { id: plan.ideaId, text: plan.text },
@@ -1787,8 +1990,11 @@ async function answerPlan(plan, answer) {
     if (view !== v) return;
     applyCouple(couple);
     refreshAll();
-    if (answer === ACCEPTED) toast(`Domluveno: ${plan.text}, ${planWhenInline(plan)}`, 'match', 3500);
-    else toast(`${nameOf(plan.by)} uvidí, že ten den ne.`, 'saved', 2500);
+    // in a group one yes may not settle it yet: say what the answer did
+    const now = plansOf(couple).find((p) => p.id === plan.id) ?? plan;
+    if (now.status === ACCEPTED) toast(`Domluveno: ${plan.text}, ${planWhenInline(plan)}`, 'match', 3500);
+    else if (now.status === DECLINED) toast(couple.members.length > 2 ? `Většina nemůže: ${plan.text}` : `${nameOf(plan.by)} uvidí, že ten den ne.`, 'saved', 2800);
+    else toast(answer === ACCEPTED ? `Díky! ${tally(now)}` : 'Díky, ostatní uvidí, že ten den ne.', 'saved', 3200);
   } catch (err) {
     if (view !== v) return;
     toast(err.message, 'error', 3500);
@@ -1880,7 +2086,7 @@ function planForm({ idea = null, date = null, replaces, heading, onCancel }) {
           view.dayPlanning = null;
           if (fromDay) render(); // the day panel closes its form
           else refreshAll(true);
-          toast(`Návrh poslán. ${partner()?.name ?? 'Protějšek'} ho uvidí a odpoví.`, 'saved', 2800);
+          toast(`Návrh poslán. ${capitalize(theOthers())} ho uvidí a odpoví.`, 'saved', 2800);
         });
       },
     },
@@ -1974,10 +2180,20 @@ function googleCalendarUrl(plan) {
 }
 
 function planStatus(plan) {
+  const members = view.couple.members;
   if (plan.status === ACCEPTED) return h('span', { class: 'badge free' }, 'Domluveno');
-  if (plan.status === DECLINED) return h('span', { class: 'badge busy' }, `${nameOf(otherThan(plan.by))} ten den nemůže`);
-  if (plan.by === view.meId) return h('span', { class: 'badge maybe' }, `Čeká na: ${partner()?.name ?? 'protějšek'}`);
-  return h('span', { class: 'badge maybe' }, 'Čeká na tebe');
+  if (plan.status === DECLINED) {
+    return h('span', { class: 'badge busy' }, members.length > 2 ? 'Většina nemůže' : `${nameOf(otherThan(plan.by))} ten den nemůže`);
+  }
+  if (plan.by !== view.meId && !answersOf(plan)[view.meId]) return h('span', { class: 'badge maybe' }, 'Čeká na tebe');
+  return h('span', { class: 'badge maybe' }, `Čeká na: ${namesLabel(waitingOn(plan, members))}`);
+}
+
+/** "Souhlasí 2 z 4, stačí 3" for groups and double dates. */
+function tally(plan) {
+  const members = view.couple.members;
+  const yes = members.filter((m) => answersOf(plan)[m.id] === ACCEPTED);
+  return `Souhlasí ${yes.length} z ${members.length} (${namesLabel(yes)}), stačí ${needed(members.length)}.`;
 }
 
 const otherThan = (memberId) => view.couple.members.find((m) => m.id !== memberId)?.id;
@@ -2096,10 +2312,12 @@ function announcePlanChanges() {
     if (was === plan.status) continue;
     if (!was && plan.status === PROPOSED && plan.by !== view.meId) {
       message = [`${nameOf(plan.by)} navrhuje rande: ${plan.text}, ${planWhenInline(plan)}`, 'match', 2];
-    } else if (was === PROPOSED && plan.by === view.meId && plan.status === ACCEPTED && (message?.[2] ?? 0) < 1) {
-      message = [`${nameOf(otherThan(plan.by))} souhlasí: ${plan.text}, ${planWhenInline(plan)}`, 'match', 1];
+    } else if (was === PROPOSED && plan.status === ACCEPTED && (message?.[2] ?? 0) < 1) {
+      const who = view.couple.members.length > 2 ? 'Většina souhlasí' : `${nameOf(otherThan(plan.by))} souhlasí`;
+      if (plan.by === view.meId || answersOf(plan)[view.meId]) message = [`${who}: ${plan.text}, ${planWhenInline(plan)}`, 'match', 1];
     } else if (was === PROPOSED && plan.by === view.meId && plan.status === DECLINED && !message) {
-      message = [`${nameOf(otherThan(plan.by))} ten den nemůže: ${plan.text}`, '', 0];
+      const who = view.couple.members.length > 2 ? 'Většina nemůže' : `${nameOf(otherThan(plan.by))} ten den nemůže`;
+      message = [`${who}: ${plan.text}`, '', 0];
     }
   }
   if (message) toast(message[0], message[1], 5000);

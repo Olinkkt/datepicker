@@ -1730,6 +1730,103 @@ p.note {
   }
 }
 
+/* ------------------------------------------------------------ groups and double dates */
+
+.kind-choice {
+  display: inline-flex;
+  gap: 0.25rem;
+  justify-self: start;
+  padding: 0.25rem;
+  border-radius: 14px;
+  background: var(--cell);
+}
+
+.kind-option {
+  position: relative;
+  font-weight: 500;
+}
+
+.kind-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kind-option span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 0.875rem;
+  border-radius: 10px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, transform var(--press) var(--ease-out);
+}
+
+.kind-option input:checked + span {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.kind-option input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.kind-option span:active {
+  transform: scale(0.97);
+}
+
+.space-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+  flex-basis: 100%;
+  order: 3;
+}
+
+.who-already {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 1rem;
+}
+
+.double > * + * {
+  margin-top: 0.75rem;
+}
+
+.double-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.double-link {
+  justify-content: space-between;
+  border-left-color: var(--accent);
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.double-join {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kind-option span:active {
+    transform: none;
+  }
+}
+
 /* ------------------------------------------------------------ onboarding dialog */
 
 .onboarding {
