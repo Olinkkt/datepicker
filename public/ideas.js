@@ -1,0 +1,59 @@
+// Date ideas both people swipe on. Shared by the browser app, the server (validation) and the Node tests.
+// No DOM access in this file.
+
+export const YES = 'yes';
+export const NO = 'no';
+export const MAX_IDEA = 120;
+export const MAX_IDEAS = 200;
+
+/** A few ideas so the deck is not empty on the first visit. Their ids never change: votes point at them. */
+export const STARTER_IDEAS = [
+  ['s01', 'Piknik v parku'],
+  ['s02', 'Večerní procházka a zmrzlina'],
+  ['s03', 'Kino'],
+  ['s04', 'Uvařit spolu něco, co jsme ještě nevařili'],
+  ['s05', 'Bowling'],
+  ['s06', 'Deskovky v kavárně'],
+  ['s07', 'Výlet na rozhlednu'],
+  ['s08', 'Bruslení'],
+  ['s09', 'Úniková hra'],
+  ['s10', 'Koncert nebo divadlo'],
+  ['s11', 'Snídaně venku'],
+  ['s12', 'Západ slunce s výhledem'],
+  ['s13', 'Muzeum nebo galerie'],
+  ['s14', 'Minigolf'],
+  ['s15', 'Lezecká stěna'],
+  ['s16', 'Filmový večer doma'],
+].map(([id, text]) => ({ id, text, by: null }));
+
+const STARTER_IDS = new Set(STARTER_IDEAS.map((i) => i.id));
+export const isStarterId = (id) => STARTER_IDS.has(id);
+
+/** Every idea of a couple: their own first (newest first), then the starter ones. */
+export function allIdeas(couple) {
+  const own = [...(couple.ideas ?? [])].reverse();
+  return [...own, ...STARTER_IDEAS];
+}
+
+export const voteOf = (couple, memberId, ideaId) => couple.votes?.[memberId]?.[ideaId] ?? null;
+
+/** Ideas this person has not swiped yet; the partner's ideas come first. */
+export function deckFor(couple, memberId) {
+  const open = allIdeas(couple).filter((i) => voteOf(couple, memberId, i.id) === null);
+  const fromPartner = (i) => (i.by && i.by !== memberId ? 0 : 1);
+  return open.sort((a, b) => fromPartner(a) - fromPartner(b));
+}
+
+/** Ideas everyone in the couple wants (only with two people). */
+export function matchesOf(couple) {
+  if (couple.members.length < 2) return [];
+  return allIdeas(couple).filter((i) => couple.members.every((m) => voteOf(couple, m.id, i.id) === YES));
+}
+
+/** Tidy a typed idea; returns '' when nothing usable is left. */
+export function cleanIdea(text) {
+  return String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const sameText = (a, b) => a.toLocaleLowerCase('cs') === b.toLocaleLowerCase('cs');
+export const hasIdea = (couple, text) => allIdeas(couple).some((i) => sameText(i.text, text));

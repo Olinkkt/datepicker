@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomInt, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
+import { MAX_IDEA, MAX_IDEAS, NO, YES, cleanIdea, hasIdea, isStarterId } from '../public/ideas.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -134,7 +135,7 @@ async function handleApi(req, res, url, store) {
   if (parts.length === 2) {
     if (req.method !== 'POST') throw new HttpError(405, 'Tahle metoda tu není povolená.');
     const body = await readJson(req);
-    const couple = { code: newCode(couples), createdAt: new Date().toISOString(), members: [], schedules: {} };
+    const couple = { code: newCode(couples), createdAt: new Date().toISOString(), members: [], schedules: {}, ideas: [], votes: {} };
     const member = addMember(couple, body.name);
     couples[couple.code] = couple;
     store.save();
@@ -168,7 +169,68 @@ async function handleApi(req, res, url, store) {
     return sendJson(res, 200, { schedule: couple.schedules[member.id] });
   }
 
+  // POST /api/couples/:code/ideas  { memberId, text }: the author wants it, so it counts as their "yes"
+  if (parts.length === 4 && parts[3] === 'ideas' && req.method === 'POST') {
+    const body = await readJson(req);
+    const member = memberOf(couple, body.memberId);
+    const text = cleanIdea(body.text);
+    if (!text) throw new HttpError(400, 'Napiš nějaký nápad na rande.');
+    if (text.length > MAX_IDEA) throw new HttpError(400, `Nápad může mít nejvýš ${MAX_IDEA} znaků.`);
+    ensureIdeas(couple);
+    if (hasIdea(couple, text)) throw new HttpError(409, 'Tenhle nápad už tu je.');
+    if (couple.ideas.length >= MAX_IDEAS) throw new HttpError(413, 'Nápadů je už moc. Nějaké smaž.');
+    const idea = { id: randomUUID(), text, by: member.id, at: new Date().toISOString() };
+    couple.ideas.push(idea);
+    setVote(couple, member.id, idea.id, YES);
+    store.save();
+    return sendJson(res, 201, { idea, couple });
+  }
+
+  // DELETE /api/couples/:code/ideas/:id  { memberId }: only whoever added it
+  if (parts.length === 5 && parts[3] === 'ideas' && req.method === 'DELETE') {
+    const member = memberOf(couple, (await readJson(req)).memberId);
+    ensureIdeas(couple);
+    const idea = couple.ideas.find((i) => i.id === parts[4]);
+    if (!idea) throw new HttpError(404, 'Tenhle nápad už tu není.');
+    if (idea.by !== member.id) throw new HttpError(403, 'Smazat ho může jen ten, kdo ho přidal.');
+    couple.ideas = couple.ideas.filter((i) => i !== idea);
+    for (const votes of Object.values(couple.votes)) delete votes[idea.id];
+    store.save();
+    return sendJson(res, 200, { couple });
+  }
+
+  // PUT /api/couples/:code/members/:id/votes/:ideaId  { vote: 'yes' | 'no' | null }
+  if (parts.length === 7 && parts[3] === 'members' && parts[5] === 'votes' && req.method === 'PUT') {
+    const member = memberOf(couple, parts[4]);
+    ensureIdeas(couple);
+    const ideaId = parts[6];
+    if (!isStarterId(ideaId) && !couple.ideas.some((i) => i.id === ideaId)) throw new HttpError(404, 'Tenhle nápad už tu není.');
+    const { vote } = await readJson(req);
+    if (vote !== YES && vote !== NO && vote !== null) throw new HttpError(400, 'Neplatná volba.');
+    setVote(couple, member.id, ideaId, vote);
+    store.save();
+    return sendJson(res, 200, { votes: couple.votes[member.id] });
+  }
+
   throw new HttpError(404, 'Nenalezeno.');
+}
+
+function memberOf(couple, id) {
+  const member = couple.members.find((m) => m.id === id);
+  if (!member) throw new HttpError(404, 'Tahle osoba v páru není.');
+  return member;
+}
+
+/** Couples made before ideas existed get them on first use. */
+function ensureIdeas(couple) {
+  couple.ideas ??= [];
+  couple.votes ??= {};
+}
+
+function setVote(couple, memberId, ideaId, vote) {
+  const votes = (couple.votes[memberId] ??= {});
+  if (vote === null) delete votes[ideaId];
+  else votes[ideaId] = vote;
 }
 
 function newCode(couples) {
