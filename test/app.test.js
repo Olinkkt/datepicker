@@ -47,35 +47,50 @@ test('names are required, limited and unique within a couple', async () => {
   assert.equal((await api(`/api/couples/${couple.code}/members`, 'POST', { name: 'eva' })).status, 409);
 });
 
+test('a new member starts with an empty usual week', async () => {
+  const { couple, memberId } = await createCouple();
+  assert.deepEqual(couple.schedules[memberId], { weekly: [], days: {}, weeklySet: false });
+});
+
 test('save and read back a schedule', async () => {
   const { couple, memberId } = await createCouple();
   const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const schedule = {
-    slots: { [`${date}T18`]: 'maybe', [`${date}T19`]: 'busy', '2020-01-01T10': 'busy' },
-    weekly: { '0T08': 'busy' },
-    notes: { [date]: '  záleží na práci ', w0: 'škola', w1: '   ' },
+    weekly: [{ day: 0, from: 480, to: 900, kind: 'busy', note: '  škola ' }],
+    days: {
+      [date]: { mode: 'custom', ranges: [{ from: 1080, to: 1320, kind: 'maybe', note: ' záleží na směně ' }] },
+      '2020-01-01': { mode: 'busy' },
+    },
+    weeklySet: true,
   };
   const res = await api(`/api/couples/${couple.code}/members/${memberId}/schedule`, 'PUT', schedule);
   assert.equal(res.status, 200);
 
   const saved = (await (await api(`/api/couples/${couple.code}`)).json()).couple.schedules[memberId];
   assert.deepEqual(saved, {
-    slots: { [`${date}T18`]: 'maybe', [`${date}T19`]: 'busy' }, // the 2020 entry is dropped as long past
-    weekly: { '0T08': 'busy' },
-    notes: { [date]: 'záleží na práci', w0: 'škola' },
+    weekly: [{ day: 0, from: 480, to: 900, kind: 'busy', note: 'škola' }],
+    days: { [date]: { mode: 'custom', ranges: [{ from: 1080, to: 1320, kind: 'maybe', note: 'záleží na směně' }] } }, // 2020 dropped as long past
+    weeklySet: true,
   });
 });
 
 test('invalid schedules are rejected', async () => {
   const { couple, memberId } = await createCouple();
   const url = `/api/couples/${couple.code}/members/${memberId}/schedule`;
+  const range = { from: 480, to: 900, kind: 'busy' };
   for (const bad of [
-    { slots: { '2026-13-01T10': 'busy' } },
-    { slots: { '2026-12-01T10': 'nope' } },
-    { weekly: { '7T10': 'busy' } },
-    { weekly: { '0T10': 'free' } },
-    { notes: { w0: 'x'.repeat(141) } },
-    { slots: ['busy'] },
+    { weekly: { '0T08': 'busy' } }, // the old hour-slot format
+    { weekly: [{ ...range, day: 7 }] },
+    { weekly: [{ ...range, day: 0, from: 900, to: 480 }] },
+    { weekly: [{ ...range, day: 0, to: 1441 }] },
+    { weekly: [{ ...range, day: 0, kind: 'free' }] },
+    { weekly: [{ ...range, day: 0, from: 8.5 }] },
+    { weekly: [{ ...range, day: 0, note: 'x'.repeat(141) }] },
+    { days: { '2026-13-01': { mode: 'busy' } } },
+    { days: { '2026-12-01': { mode: 'later' } } },
+    { days: { '2026-12-01': { mode: 'custom' } } },
+    { days: [] },
+    { weeklySet: 'yes' },
   ]) {
     assert.equal((await api(url, 'PUT', bad)).status, 400, JSON.stringify(bad));
   }

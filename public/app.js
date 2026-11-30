@@ -1,24 +1,29 @@
 import {
-  BUSY, FREE, HOURS, MAYBE,
-  addDays, combine, dateKey, findBestDays, isInherited, normalizeSchedule, noteFor, setSlot, setWeekly,
-  startOfDay, startOfWeek, stateAt, weekday, weeklyNoteKey, weeklyStateAt,
+  BUSY, CUSTOM, DAY_END, DAY_START, FREE, MAYBE,
+  addDays, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, parseDateKey, parseTime,
+  rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
 } from './planner.js';
 
 const app = document.getElementById('app');
 
 const DAY_SHORT = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
 const DAY_LONG = ['pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota', 'neděle'];
-const EVERY_DAY = ['každé pondělí', 'každé úterý', 'každou středu', 'každý čtvrtek', 'každý pátek', 'každou sobotu', 'každou neděli'];
-const MY_LABEL = { [BUSY]: 'nemůžu', [MAYBE]: 'záleží', [FREE]: 'můžu' };
-const THEIR_LABEL = { [BUSY]: 'nemůže', [MAYBE]: 'záleží', [FREE]: 'může' };
-const BRUSHES = [
-  { state: BUSY, label: 'Nemůžu' },
-  { state: MAYBE, label: 'Záleží' },
-  { state: FREE, label: 'Můžu' },
+const ON_DAY = ['v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu', 'v neděli'];
+const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
+const MONTHS_SHORT = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
+const MY_KIND = { [BUSY]: 'nemůžu', [MAYBE]: 'záleží' };
+const THEIR_KIND = { [BUSY]: 'nemůže', [MAYBE]: 'záleží' };
+const DAY_MODES = [
+  { mode: null, label: 'Jako obvykle' },
+  { mode: FREE, label: 'Můžu' },
+  { mode: BUSY, label: 'Nemůžu' },
+  { mode: MAYBE, label: 'Záleží' },
+  { mode: CUSTOM, label: 'Vlastní časy' },
 ];
 const POLL_MS = 10_000;
-const SAVE_DELAY_MS = 600;
+const SAVE_DELAY_MS = 700;
 const PLAN_DAYS = 28;
+const WEEKS = 6; // the calendar shows six weeks from the current one
 
 let view = null; // state of the open couple page, null on the landing page
 
@@ -33,7 +38,12 @@ function h(tag, props, ...children) {
     else if (key.startsWith('on')) el.addEventListener(key.slice(2).toLowerCase(), value);
     else el.setAttribute(key, value === true ? '' : value);
   }
-  for (const child of children.flat(Infinity)) {
+  append(el, children);
+  return el;
+}
+
+function append(el, children) {
+  for (const child of [children].flat(Infinity)) {
     if (child == null || child === false) continue;
     el.append(child instanceof Node ? child : String(child));
   }
@@ -54,7 +64,8 @@ function heart(className = 'heart') {
 
 /** Replace the page content; skips null/false so optional sections can be written inline. */
 function mount(...nodes) {
-  app.replaceChildren(...nodes.flat().filter((n) => n != null && n !== false));
+  app.replaceChildren();
+  append(app, nodes);
 }
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -85,13 +96,18 @@ const storage = {
 };
 
 const fmtDate = (d) => `${d.getDate()}. ${d.getMonth() + 1}.`;
-const fmtHour = (hour) => (hour === 24 ? 'půlnoc' : `${hour}:00`);
+const fmtEnd = (minutes) => (minutes >= DAY_END ? 'půlnoc' : formatTime(minutes));
+const timeRange = (from, to) => `${formatTime(from)} – ${fmtEnd(to)}`;
 const capitalize = (s) => s.charAt(0).toLocaleUpperCase('cs') + s.slice(1);
-const sameDay = (a, b) => dateKey(a) === dateKey(b);
+const dayTitle = (date) => `${capitalize(DAY_LONG[weekday(date)])} ${fmtDate(date)}`;
+const isWholeDay = (r) => r.from <= 0 && r.to >= DAY_END;
 
-function hoursLabel(n) {
-  if (n === 1) return '1 hodina';
-  return n < 5 ? `${n} hodiny` : `${n} hodin`;
+function durationLabel(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (rest) return `${hours} h ${rest} min`;
+  if (hours === 1) return '1 hodina';
+  return hours < 5 ? `${hours} hodiny` : `${hours} hodin`;
 }
 
 function relativeDay(date) {
@@ -102,14 +118,14 @@ function relativeDay(date) {
   return `za ${diff} ${diff < 5 ? 'dny' : 'dní'}`;
 }
 
-function weekLabel(start) {
-  const end = addDays(start, 6);
-  if (start.getMonth() === end.getMonth()) return `${start.getDate()}.–${fmtDate(end)} ${end.getFullYear()}`;
-  return `${fmtDate(start)} – ${fmtDate(end)} ${end.getFullYear()}`;
-}
-
 function namesLabel(members) {
   return members.map((m) => m.name).join(' a ');
+}
+
+/** "nemůžu 8:00 – 15:00 (škola)" from my side, "nemůže …" from someone else's. */
+function rangeText(r, words = MY_KIND) {
+  const when = isWholeDay(r) ? 'celý den' : timeRange(r.from, r.to);
+  return `${words[r.kind]} ${when}${r.note ? ` (${r.note})` : ''}`;
 }
 
 /** Run an async form action with the button disabled and errors shown in `errorEl`. */
@@ -197,7 +213,7 @@ function renderLanding() {
       { class: 'hero' },
       heart('hero-heart'),
       h('h1', null, 'Kebábkův date picker'),
-      h('p', { class: 'lead' }, 'Každý si zakliká, kdy nemůže. My vám ukážeme dny, kdy to vyjde oběma.'),
+      h('p', { class: 'lead' }, 'Každý napíše, kdy nemůže. Kalendář vám ukáže dny, kdy to vyjde oběma.'),
     ),
     lastCode &&
       h(
@@ -211,8 +227,8 @@ function renderLanding() {
       'ol',
       { class: 'steps' },
       h('li', null, h('span', null, h('strong', null, 'Vytvoř pár'), ' a pošli odkaz.')),
-      h('li', null, h('span', null, h('strong', null, 'Zaklikej'), ', kdy nemůžeš – nebo kdy to záleží.')),
-      h('li', null, h('span', null, h('strong', null, 'Podívejte se'), ' na dny, kdy můžete oba.')),
+      h('li', null, h('span', null, h('strong', null, 'Napiš'), ', kdy obvykle nemůžeš.')),
+      h('li', null, h('span', null, h('strong', null, 'V kalendáři'), ' uvidíte dny, kdy můžete oba.')),
     ),
   );
 }
@@ -220,18 +236,17 @@ function renderLanding() {
 // ---------------------------------------------------------------- couple page
 
 function openCouple(code) {
+  const today = new Date();
   view = {
     code,
     couple: null,
     meId: storage.get(`me:${code}`),
     schedule: null,
-    tab: 'mine',
-    brush: BUSY,
-    mode: 'dates',
-    week: startOfWeek(new Date()),
-    sharedWeek: startOfWeek(new Date()),
-    detail: null,
-    painting: null,
+    start: startOfWeek(today), // the Monday the calendar starts on
+    selected: dateKey(today),
+    editWeekly: false, // the weekly card is open for editing (it is also open until the usual week is set)
+    weeklyRows: null, // rows being typed in the weekly card
+    dayRows: null, // { key, rows } being typed for one date's own times
     dirty: false,
     saving: false,
     saveAgain: false,
@@ -280,11 +295,15 @@ async function poll(v) {
   try {
     const { couple } = await api(`/couples/${v.code}`);
     if (view !== v) return;
-    const membersChanged = couple.members.length !== v.couple.members.length;
+    if (couple.members.length !== v.couple.members.length) v.needsRender = true;
     applyCouple(couple);
-    const typing = app.contains(document.activeElement) && document.activeElement.matches('input');
-    if (v.painting || typing) return;
-    if (membersChanged || v.tab === 'shared' || !v.meId) render();
+    const typing = app.contains(document.activeElement) && document.activeElement.matches('input, select');
+    if (v.needsRender && !typing) {
+      v.needsRender = false;
+      render();
+    } else if (v.meId) {
+      refreshCalendar(); // the partner's changes; leaves every field as it is
+    }
   } catch {
     /* try again on the next tick */
   }
@@ -320,6 +339,7 @@ function partner() {
 function people() {
   return view.couple.members.map((m) => ({
     name: m.name,
+    isMe: m.id === view.meId,
     schedule: m.id === view.meId ? view.schedule : view.couple.schedules[m.id],
   }));
 }
@@ -329,6 +349,9 @@ function chooseMe(memberId) {
   storage.set(`me:${view.code}`, memberId);
   view.schedule = normalizeSchedule(view.couple.schedules[memberId]);
   view.dirty = false;
+  view.editWeekly = false;
+  view.weeklyRows = null;
+  view.dayRows = null;
   render();
 }
 
@@ -366,7 +389,7 @@ function renderWho() {
       },
     },
     h('h1', null, members.length ? `${members[0].name} tě zve na plánování rande` : 'Připoj se'),
-    h('p', { class: 'muted' }, 'Napiš své jméno a pak zaklikej, kdy nemůžeš.'),
+    h('p', { class: 'muted' }, 'Napiš své jméno a pak, kdy obvykle nemůžeš.'),
     h('label', { for: 'name' }, 'Jak ti říkají?'),
     h('input', { id: 'name', name: 'name', maxlength: 40, autocomplete: 'given-name', required: true }),
     h('button', { type: 'submit', class: 'btn primary go' }, 'Připojit se'),
@@ -401,38 +424,16 @@ function topbar() {
           { class: 'whoami' },
           h('span', null, 'Jsi ', h('strong', null, mine.name)),
           h('button', { class: 'link', type: 'button', onclick: () => { storage.set(`me:${view.code}`, null); view.meId = null; render(); } }, 'Přepnout'),
+          h('span', { id: 'save-status', class: `save-status ${view.saveState}`, 'aria-live': 'polite' }, saveText()),
         )
       : null,
   );
 }
 
 function renderCouple() {
-  mount(
-    topbar(),
-    partner() ? null : inviteCard(),
-    tabs(),
-    view.tab === 'mine' ? minePanel() : sharedPanel(),
-  );
-}
-
-function tabs() {
-  const tab = (id, label) =>
-    h(
-      'button',
-      {
-        type: 'button',
-        role: 'tab',
-        class: 'tab',
-        'aria-selected': String(view.tab === id),
-        onclick: () => {
-          view.tab = id;
-          view.detail = null;
-          render();
-        },
-      },
-      label,
-    );
-  return h('nav', { class: 'tabs', role: 'tablist' }, tab('mine', 'Kdy nemůžu'), tab('shared', 'Společně'));
+  // a date that has passed since the page was opened is not shown as the chosen day
+  if (parseDateKey(view.selected) < startOfDay(new Date())) view.selected = dateKey(new Date());
+  mount(topbar(), partner() ? null : inviteCard(), weeklyCard(), calendarCard());
 }
 
 function inviteCard() {
@@ -460,7 +461,7 @@ function inviteCard() {
     ? h('button', {
         type: 'button',
         class: 'btn',
-        onclick: () => navigator.share({ title: 'Kebábkův date picker', text: 'Zaklikej, kdy nemůžeš, ať najdeme den na rande.', url: link }).catch(() => {}),
+        onclick: () => navigator.share({ title: 'Kebábkův date picker', text: 'Napiš, kdy nemůžeš, ať najdeme den na rande.', url: link }).catch(() => {}),
       }, 'Sdílet')
     : null;
 
@@ -468,311 +469,508 @@ function inviteCard() {
     'section',
     { class: 'card invite stack' },
     h('h2', null, 'Pozvi svůj protějšek'),
-    h('p', { class: 'muted' }, 'Pošli mu nebo jí tenhle odkaz. Mezitím si můžeš zaklikat svůj rozvrh.'),
+    h('p', { class: 'muted' }, 'Pošli mu nebo jí tenhle odkaz. Mezitím si můžeš vyplnit svůj týden.'),
     h('div', { class: 'copy-row' }, input, copyBtn, shareBtn),
     h('p', { class: 'small muted' }, 'Kód páru: ', h('strong', { class: 'code' }, view.code)),
   );
 }
 
-function weekNav(key) {
-  const thisWeek = startOfWeek(new Date());
-  const go = (week) => {
-    view[key] = week;
-    view.detail = null;
-    render();
-  };
-  const current = view[key];
-  return h(
-    'div',
-    { class: 'week-nav' },
-    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Předchozí týden', disabled: current <= thisWeek, onclick: () => go(addDays(current, -7)) }, '‹'),
-    h(
-      'div',
-      { class: 'week-label' },
-      h('strong', null, weekLabel(current)),
-      sameDay(current, thisWeek)
-        ? h('span', { class: 'muted small' }, 'tento týden')
-        : h('button', { type: 'button', class: 'link small', onclick: () => go(thisWeek) }, 'zpět na tento týden'),
-    ),
-    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Další týden', onclick: () => go(addDays(current, 7)) }, '›'),
-  );
+// ---------------------------------------------------------------- typed time rows
+
+let rowSeq = 0;
+
+function newRow(day) {
+  return { uid: ++rowSeq, day, from: '', to: '', kind: BUSY, note: '', error: '' };
 }
 
-// ---------------------------------------------------------------- my schedule
+function rowFromRange(r) {
+  return { uid: ++rowSeq, day: r.day, from: formatTime(r.from), to: formatTime(r.to), kind: r.kind, note: r.note ?? '', error: '' };
+}
 
-function myColumns() {
-  if (view.mode === 'weekly') return DAY_SHORT.map((title, wd) => ({ wd, title, date: null }));
-  const today = new Date();
-  return DAY_SHORT.map((title, wd) => {
-    const date = addDays(view.week, wd);
-    return { wd, title, date, today: sameDay(date, today) };
+/** The rows that read as a valid time range, as ranges; rows still being typed are left out. */
+function rangesFromRows(rows) {
+  return rows.flatMap((row) => {
+    const { range } = readRange(row.from, row.to);
+    if (!range) return [];
+    return [{ ...(row.day === undefined ? {} : { day: row.day }), ...range, kind: row.kind, note: row.note.trim() }];
   });
 }
 
-function isPast(col, hour) {
-  if (!col.date) return false;
-  const end = new Date(col.date);
-  end.setHours(hour + 1, 0, 0, 0);
-  return end <= new Date();
-}
-
-function myState(col, hour) {
-  return col.date ? stateAt(view.schedule, col.date, hour) : weeklyStateAt(view.schedule, col.wd, hour);
-}
-
-function setMyState(col, hour, state) {
-  if (col.date) setSlot(view.schedule, col.date, hour, state);
-  else setWeekly(view.schedule, col.wd, hour, state);
-}
-
-function minePanel() {
-  return h(
-    'section',
-    { class: 'panel stack' },
-    h(
-      'div',
-      { class: 'panel-head' },
-      h('h2', null, 'Kdy nemůžeš?'),
-      h('p', { class: 'muted' }, 'Vyber, co chceš označit, a táhni prstem nebo myší přes hodiny. Klepnutím na den nebo hodinu označíš celý sloupec nebo řádek.'),
-    ),
-    h('div', { class: 'toolbar' }, brushPicker(), modeSwitch()),
-    view.mode === 'dates'
-      ? weekNav('week')
-      : h('p', { class: 'hint' }, 'Tohle se opakuje každý týden – třeba škola, práce nebo trénink. V konkrétním týdnu to pak můžeš kdykoli upravit.'),
-    myGrid(),
-    h(
-      'div',
-      { class: 'grid-foot' },
-      h(
-        'ul',
-        { class: 'legend' },
-        h('li', null, h('span', { class: 'swatch busy' }), 'Nemůžu'),
-        h('li', null, h('span', { class: 'swatch maybe' }), 'Záleží'),
-        view.mode === 'dates' ? h('li', null, h('span', { class: 'swatch busy inherited' }), 'Z týdenního rozvrhu') : null,
-      ),
-      h('span', { id: 'save-status', class: `save-status ${view.saveState}`, 'aria-live': 'polite' }, saveText()),
-    ),
-    notesSection(),
-  );
-}
-
-function brushPicker() {
-  return h(
-    'div',
-    { class: 'segmented brushes', role: 'group', 'aria-label': 'Co označuješ' },
-    BRUSHES.map((b) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          class: `brush ${b.state}`,
-          'aria-pressed': String(view.brush === b.state),
-          onclick: () => {
-            view.brush = b.state;
-            render();
-          },
-        },
-        h('span', { class: `swatch ${b.state}` }),
-        b.label,
-      ),
-    ),
-  );
-}
-
-function modeSwitch() {
-  const option = (mode, label) =>
-    h(
-      'button',
-      {
-        type: 'button',
-        'aria-pressed': String(view.mode === mode),
-        onclick: () => {
-          view.mode = mode;
-          render();
-        },
-      },
-      label,
-    );
-  return h('div', { class: 'segmented modes', role: 'group', 'aria-label': 'Co upravuješ' }, option('dates', 'Konkrétní týden'), option('weekly', 'Každý týden'));
-}
-
-function gridSkeleton(cols, { onDay, onHour } = {}) {
-  const grid = h('div', { class: 'grid' });
-  grid.append(h('div', { class: 'corner' }));
-  cols.forEach((col, c) => {
-    const content = [h('span', { class: 'dname' }, col.title), col.date ? h('span', { class: 'ddate' }, fmtDate(col.date)) : null];
-    grid.append(
-      onDay
-        ? h('button', { type: 'button', class: `day-head${col.today ? ' today' : ''}`, onclick: () => onDay(c), title: 'Označit celý den' }, content)
-        : h('div', { class: `day-head${col.today ? ' today' : ''}` }, content),
-    );
-  });
-  return grid;
-}
-
-function hourHead(hour, onHour) {
-  return onHour
-    ? h('button', { type: 'button', class: 'hour-head', onclick: () => onHour(hour), title: 'Označit tuhle hodinu celý týden' }, `${hour}:00`)
-    : h('div', { class: 'hour-head' }, `${hour}:00`);
-}
-
-function myGrid() {
-  const cols = myColumns();
-  const fill = (cells) => {
-    const open = cells.filter(([col, hour]) => !isPast(col, hour));
-    if (!open.length) return;
-    const target = open.every(([col, hour]) => myState(col, hour) === view.brush) ? FREE : view.brush;
-    for (const [col, hour] of open) setMyState(col, hour, target);
-    afterEdit();
-  };
-  const grid = gridSkeleton(cols, {
-    onDay: (c) => fill(HOURS.map((hour) => [cols[c], hour])),
-  });
-  grid.classList.add('paint');
-  grid.setAttribute('aria-label', 'Tvůj rozvrh');
-  const onHour = (hour) => fill(cols.map((col) => [col, hour]));
-
-  for (const hour of HOURS) {
-    grid.append(hourHead(hour, onHour));
-    cols.forEach((col, c) => {
-      const cell = h('button', { type: 'button', class: 'cell', dataset: { col: c, hour } });
-      if (isPast(col, hour)) cell.classList.add('past');
-      decorateMyCell(cell, col, hour);
-      grid.append(cell);
-    });
+/** Mark rows that cannot be saved; returns true when every row is fine (empty rows are dropped). */
+function checkRows(rows) {
+  let ok = true;
+  for (const row of rows) {
+    const result = readRange(row.from, row.to);
+    row.error = '';
+    if (result.error) row.error = result.error;
+    else if (result.incomplete && (row.from.trim() || row.to.trim() || row.note.trim())) row.error = 'Doplň začátek i konec, třeba 8:00 – 15:00.';
+    if (row.error) ok = false;
   }
-
-  attachPainting(grid, cols);
-  return grid;
+  return ok;
 }
 
-function decorateMyCell(cell, col, hour) {
-  const state = myState(col, hour);
-  cell.dataset.state = state;
-  cell.classList.toggle('inherited', Boolean(col.date) && isInherited(view.schedule, col.date, hour));
-  const day = col.date ? `${DAY_LONG[col.wd]} ${fmtDate(col.date)}` : EVERY_DAY[col.wd];
-  cell.setAttribute('aria-label', `${day}, ${hour}:00–${hour + 1}:00: ${MY_LABEL[state]}`);
+function focusRow(uid) {
+  app.querySelector(`[data-row="${uid}"] input`)?.focus();
 }
 
-/** Drag across cells to paint them. Starting on a cell that already has the brush erases instead. */
-function attachPainting(grid, cols) {
-  const cellAt = (x, y) => {
-    const el = document.elementFromPoint(x, y)?.closest?.('.cell');
-    return el && grid.contains(el) ? el : null;
+/** One "from – to, can't / depends, note" row. onChange runs on every keystroke; nothing re-renders. */
+function rangeRow(row, { onChange, onRemove }) {
+  const error = h('p', { class: 'range__error', role: 'alert' }, row.error);
+  const showCheck = () => {
+    const result = readRange(row.from, row.to);
+    row.error = result.error ?? '';
+    error.textContent = row.error;
+    wrap.classList.toggle('has-error', Boolean(row.error));
   };
-  const paint = (cell) => {
-    if (!cell || cell.classList.contains('past')) return;
-    const p = view.painting;
-    const c = Number(cell.dataset.col);
-    const hour = Number(cell.dataset.hour);
-    const key = `${c}:${hour}`;
-    if (p.done.has(key)) return;
-    p.done.add(key);
-    setMyState(cols[c], hour, p.target);
-    decorateMyCell(cell, cols[c], hour);
-    view.dirty = true;
-  };
-  // Fast drags skip cells; fill the straight line between the previous and current cell.
-  const paintLine = (from, to) => {
-    const [c1, h1, c2, h2] = [from.dataset.col, from.dataset.hour, to.dataset.col, to.dataset.hour].map(Number);
-    if (c1 === c2) {
-      for (let hour = Math.min(h1, h2); hour <= Math.max(h1, h2); hour++) paint(grid.querySelector(`.cell[data-col="${c1}"][data-hour="${hour}"]`));
-    } else if (h1 === h2) {
-      for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) paint(grid.querySelector(`.cell[data-col="${c}"][data-hour="${h1}"]`));
-    } else {
-      paint(to);
-    }
-  };
-  const finish = () => {
-    if (!view?.painting) return;
-    view.painting = null;
-    afterEdit();
-  };
-
-  grid.addEventListener('pointerdown', (e) => {
-    const cell = e.target.closest('.cell');
-    if (!cell || cell.classList.contains('past') || e.button !== 0) return;
-    e.preventDefault();
-    const col = cols[Number(cell.dataset.col)];
-    const current = myState(col, Number(cell.dataset.hour));
-    view.painting = { target: current === view.brush ? FREE : view.brush, done: new Set(), last: cell };
-    paint(cell);
-    grid.setPointerCapture(e.pointerId);
-  });
-  grid.addEventListener('pointermove', (e) => {
-    if (!view?.painting) return;
-    const cell = cellAt(e.clientX, e.clientY);
-    if (!cell || cell === view.painting.last) return;
-    paintLine(view.painting.last, cell);
-    view.painting.last = cell;
-  });
-  grid.addEventListener('pointerup', finish);
-  grid.addEventListener('pointercancel', finish);
-  grid.addEventListener('lostpointercapture', finish);
-
-  // Keyboard: Enter / Space toggles the focused cell.
-  grid.addEventListener('keydown', (e) => {
-    const cell = e.target.closest('.cell');
-    if (!cell || cell.classList.contains('past') || (e.key !== 'Enter' && e.key !== ' ')) return;
-    e.preventDefault();
-    const col = cols[Number(cell.dataset.col)];
-    const hour = Number(cell.dataset.hour);
-    setMyState(col, hour, myState(col, hour) === view.brush ? FREE : view.brush);
-    afterEdit();
-    app.querySelector(`.paint .cell[data-col="${cell.dataset.col}"][data-hour="${hour}"]`)?.focus();
-  });
+  const time = (key, label, placeholder) =>
+    h('input', {
+      class: 'time',
+      value: row[key],
+      placeholder,
+      inputmode: 'decimal',
+      autocomplete: 'off',
+      maxlength: 5,
+      'aria-label': label,
+      oninput: (e) => {
+        row[key] = e.target.value;
+        if (row.error) showCheck();
+        onChange();
+      },
+      onblur: (e) => {
+        // tidy what was typed ("1330", "8.30") into the usual form once the field is left
+        const minutes = parseTime(row[key]);
+        if (Number.isFinite(minutes)) {
+          row[key] = formatTime(key === 'to' && minutes === 0 ? DAY_END : minutes);
+          e.target.value = row[key];
+        }
+        if (row.from.trim() && row.to.trim()) showCheck();
+      },
+    });
+  const wrap = h(
+    'div',
+    { class: `range${row.error ? ' has-error' : ''}`, dataset: { row: row.uid } },
+    h('div', { class: 'range__times' }, time('from', 'Od', '8:00'), h('span', { 'aria-hidden': 'true' }, '–'), time('to', 'Do', '15:00')),
+    h(
+      'select',
+      { class: 'kind', 'aria-label': 'Co v tu dobu', onchange: (e) => { row.kind = e.target.value; onChange(); } },
+      h('option', { value: BUSY, selected: row.kind === BUSY }, 'Nemůžu'),
+      h('option', { value: MAYBE, selected: row.kind === MAYBE }, 'Záleží'),
+    ),
+    h('input', {
+      class: 'note',
+      value: row.note,
+      maxlength: 140,
+      placeholder: row.kind === MAYBE ? 'Na čem to záleží?' : 'Poznámka, třeba škola',
+      'aria-label': 'Poznámka',
+      oninput: (e) => { row.note = e.target.value; onChange(); },
+    }),
+    h('button', { type: 'button', class: 'icon-btn remove', 'aria-label': 'Smazat tento čas', onclick: onRemove }, '×'),
+    error,
+  );
+  return wrap;
 }
 
-function afterEdit() {
+// ---------------------------------------------------------------- the usual week
+
+function weeklyCard() {
+  return view.editWeekly || !view.schedule.weeklySet ? weeklyEditor() : weeklySummary();
+}
+
+function startWeeklyEdit() {
+  view.editWeekly = true;
+  view.weeklyRows = [...view.schedule.weekly].sort((a, b) => a.day - b.day || a.from - b.from).map(rowFromRange);
+}
+
+function weeklyChanged() {
+  view.schedule.weekly = rangesFromRows(view.weeklyRows);
+  scheduleSave();
+  refreshCalendar();
+}
+
+function finishWeekly() {
+  view.weeklyRows = view.weeklyRows.filter((row) => row.from.trim() || row.to.trim() || row.note.trim());
+  if (!checkRows(view.weeklyRows)) {
+    render();
+    const bad = view.weeklyRows.find((row) => row.error);
+    if (bad) focusRow(bad.uid);
+    return;
+  }
+  view.schedule.weekly = rangesFromRows(view.weeklyRows);
+  view.schedule.weeklySet = true;
+  view.editWeekly = false;
+  view.weeklyRows = null;
   scheduleSave();
   render();
 }
 
-function notesSection() {
-  const { schedule } = view;
-  const items = [];
-  if (view.mode === 'weekly') {
-    for (let wd = 0; wd < 7; wd++) {
-      if (HOURS.some((hour) => weeklyStateAt(schedule, wd, hour) === MAYBE)) {
-        items.push({ key: weeklyNoteKey(wd), label: capitalize(EVERY_DAY[wd]), fallback: '' });
-      }
-    }
-  } else {
-    for (let i = 0; i < 7; i++) {
-      const date = addDays(view.week, i);
-      if (HOURS.some((hour) => stateAt(schedule, date, hour) === MAYBE)) {
-        items.push({ key: dateKey(date), label: `${DAY_SHORT[i]} ${fmtDate(date)}`, fallback: schedule.notes[weeklyNoteKey(i)] ?? '' });
-      }
-    }
-  }
+function weeklyEditor() {
+  if (!view.weeklyRows) startWeeklyEdit();
+  const first = !view.schedule.weeklySet;
+  const rows = view.weeklyRows;
 
-  if (!items.length) {
-    return h('p', { class: 'hint' }, 'Tip: Když to ještě nevíš jistě, označ to jako „Záleží“ a připiš, na čem to záleží.');
+  const days = DAY_LONG.map((name, wd) => {
+    const mine = rows.filter((row) => row.day === wd);
+    // the previous day's rows (read again on click, so what was typed since the last redraw counts)
+    const before = wd > 0 ? rows.filter((row) => row.day === wd - 1) : [];
+    const addRow = () => {
+      const row = newRow(wd);
+      rows.push(row);
+      render();
+      focusRow(row.uid);
+    };
+    const copyPrevious = () => {
+      for (const row of before.filter((r) => r.from.trim() || r.to.trim())) rows.push({ ...row, uid: ++rowSeq, day: wd, error: '' });
+      weeklyChanged();
+      render();
+    };
+    return h(
+      'div',
+      { class: 'wk-day' },
+      h('p', { class: 'wk-day__name' }, capitalize(name)),
+      h(
+        'div',
+        { class: 'wk-day__body' },
+        mine.map((row) =>
+          rangeRow(row, {
+            onChange: weeklyChanged,
+            onRemove: () => {
+              rows.splice(rows.indexOf(row), 1);
+              weeklyChanged();
+              render();
+            },
+          }),
+        ),
+        h(
+          'div',
+          { class: 'wk-day__actions' },
+          h('button', { type: 'button', class: 'link', onclick: addRow }, mine.length ? '+ Další čas' : '+ Přidat čas'),
+          !mine.length && before.length ? h('button', { type: 'button', class: 'link', onclick: copyPrevious }, `Stejně jako ${ON_DAY[wd - 1]}`) : null,
+        ),
+      ),
+    );
+  });
+
+  return h(
+    'section',
+    { class: 'card weekly', id: 'weekly', 'aria-labelledby': 'weekly-h' },
+    h('h2', { id: 'weekly-h' }, first ? 'Jaký máš běžný týden?' : 'Tvůj běžný týden'),
+    h(
+      'p',
+      { class: 'muted' },
+      'Napiš časy, kdy obvykle nemůžeš, třeba školu, práci nebo trénink. Platí to každý týden a jednotlivé dny pak změníš v kalendáři.',
+    ),
+    h('div', { class: 'wk-days' }, days),
+    h(
+      'div',
+      { class: 'actions' },
+      h('button', { type: 'button', class: 'btn primary go', onclick: finishWeekly }, 'Hotovo'),
+      first && !rows.length ? h('button', { type: 'button', class: 'link', onclick: finishWeekly }, 'Nemám pravidelný rozvrh') : null,
+    ),
+  );
+}
+
+function weeklySummary() {
+  const items = [];
+  for (let wd = 0; wd < 7; wd++) {
+    const ranges = weeklyRanges(view.schedule, wd);
+    if (ranges.length) items.push(h('li', null, h('span', { class: 'wk-sum__day' }, DAY_SHORT[wd]), h('span', null, ranges.map((r) => rangeText(r)).join(', '))));
+  }
+  return h(
+    'section',
+    { class: 'card weekly is-summary', id: 'weekly', 'aria-labelledby': 'weekly-h' },
+    h(
+      'div',
+      { class: 'card-head' },
+      h('h2', { id: 'weekly-h' }, 'Tvůj běžný týden'),
+      h('button', { type: 'button', class: 'link', onclick: () => { startWeeklyEdit(); render(); } }, 'Upravit'),
+    ),
+    items.length
+      ? h('ul', { class: 'wk-sum' }, items)
+      : h('p', { class: 'muted' }, 'Žádné pravidelné časy. Jednotlivé dny můžeš změnit v kalendáři.'),
+  );
+}
+
+// ---------------------------------------------------------------- the calendar
+
+function calendarCard() {
+  return h(
+    'section',
+    { class: 'card calendar', id: 'calendar', 'aria-labelledby': 'calendar-h' },
+    h('div', { class: 'card-head' }, h('h2', { id: 'calendar-h' }, 'Kalendář'), periodNav()),
+    legend(),
+    h('div', { id: 'cal-grid' }, calendarGrid()),
+    h('div', { id: 'best-days', class: 'best-days' }, bestDays()),
+    dayPanel(),
+  );
+}
+
+/** Redraw what the schedules decide (the month, the best days, the chosen day's summary), never a field. */
+function refreshCalendar() {
+  const parts = [['cal-grid', calendarGrid], ['best-days', bestDays], ['day-summary', daySummary]];
+  for (const [id, draw] of parts) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.replaceChildren();
+    append(el, draw());
+  }
+}
+
+const together = () => view.couple.members.length > 1;
+
+function periodLabel(first, last) {
+  const [a, b] = [MONTHS[first.getMonth()], MONTHS[last.getMonth()]];
+  if (first.getFullYear() !== last.getFullYear()) return `${capitalize(a)} ${first.getFullYear()} – ${b} ${last.getFullYear()}`;
+  if (a === b) return `${capitalize(a)} ${first.getFullYear()}`;
+  return `${capitalize(a)} – ${b} ${first.getFullYear()}`;
+}
+
+function periodNav() {
+  const thisWeek = startOfWeek(new Date());
+  const go = (start) => {
+    view.start = start;
+    render();
+  };
+  return h(
+    'div',
+    { class: 'month-nav' },
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Předchozí týdny', disabled: view.start <= thisWeek, onclick: () => go(addDays(view.start, -7 * WEEKS)) }, '‹'),
+    h('span', { class: 'month-nav__label', 'aria-live': 'polite' }, periodLabel(view.start, addDays(view.start, 7 * WEEKS - 1))),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Další týdny', onclick: () => go(addDays(view.start, 7 * WEEKS)) }, '›'),
+  );
+}
+
+function legend() {
+  return h(
+    'ul',
+    { class: 'legend' },
+    h('li', null, h('span', { class: 'swatch free' }), together() ? 'Oba můžete' : 'Můžeš'),
+    h('li', null, h('span', { class: 'swatch maybe' }), 'Záleží'),
+    h('li', null, h('span', { class: 'swatch busy' }), 'Nevyjde'),
+    h('li', null, heart('legend-heart'), 'Nejlepší dny'),
+  );
+}
+
+function statusText(plan) {
+  if (plan.past) return 'už proběhlo';
+  if (!plan.best) return 'nevyjde';
+  if (plan.best.status === FREE) return `${together() ? 'oba můžete' : 'můžeš'} ${timeRange(plan.best.from, plan.best.to)}`;
+  return `záleží, ${timeRange(plan.best.from, plan.best.to)}`;
+}
+
+function calendarGrid() {
+  const everyone = people();
+  const now = new Date();
+  const best = new Set(findBestDays(everyone, { now, days: PLAN_DAYS, limit: 3 }).map((d) => dateKey(d.date)));
+
+  const cells = DAY_SHORT.map((name) => h('span', { class: 'cal-wd', 'aria-hidden': 'true' }, name));
+  for (let i = 0; i < 7 * WEEKS; i++) {
+    const date = addDays(view.start, i);
+    const key = dateKey(date);
+    const plan = dayPlan(everyone, date, now);
+    const status = plan.past ? 'past' : plan.best ? plan.best.status : BUSY;
+    const classes = ['cal-day'];
+    if (key === dateKey(now)) classes.push('is-today');
+    if (dayEntry(view.schedule, date)) classes.push('is-edited');
+    cells.push(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: classes.join(' '),
+          dataset: { status },
+          disabled: plan.past,
+          'aria-pressed': String(view.selected === key),
+          'aria-label': `${dayTitle(date)}: ${statusText(plan)}${best.has(key) ? ', jeden z nejlepších dnů' : ''}${dayEntry(view.schedule, date) ? ', upravený den' : ''}`,
+          onclick: () => selectDay(key),
+        },
+        i === 0 || date.getDate() === 1 ? h('span', { class: 'cal-mon', 'aria-hidden': 'true' }, MONTHS_SHORT[date.getMonth()]) : null,
+        h('span', { class: 'cal-num' }, date.getDate()),
+        best.has(key) ? heart('cal-heart') : null,
+      ),
+    );
+  }
+  return h('div', { class: 'cal-grid' }, cells);
+}
+
+function selectDay(key) {
+  view.selected = key;
+  view.dayRows = null;
+  const date = parseDateKey(key);
+  const end = addDays(view.start, 7 * WEEKS);
+  if (date < view.start || date >= end) view.start = startOfWeek(date);
+  render();
+  document.getElementById('day')?.scrollIntoView({ block: 'nearest' });
+}
+
+function bestDays() {
+  const list = findBestDays(people(), { days: PLAN_DAYS, limit: 3 });
+  return [
+    h('h3', null, together() ? 'Nejlepší dny' : 'Kdy máš volno'),
+    list.length
+      ? h(
+          'ol',
+          { class: 'best' },
+          list.map((d) =>
+            h(
+              'li',
+              null,
+              h(
+                'button',
+                { type: 'button', class: `best__item ${d.status}`, onclick: () => selectDay(dateKey(d.date)) },
+                h('span', { class: 'best__date' }, dayTitle(d.date)),
+                h('span', { class: 'best__time' }, `${timeRange(d.from, d.to)} · ${durationLabel(d.to - d.from)}`),
+                h(
+                  'span',
+                  { class: `badge ${d.status}` },
+                  d.status === FREE ? (together() ? 'Oba můžete' : 'Volno') : `Záleží na: ${d.dependsOn.map((x) => x.name).join(', ')}`,
+                ),
+              ),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted' }, 'V příštích 4 týdnech nevychází ani 2 hodiny v kuse.'),
+  ];
+}
+
+// ---------------------------------------------------------------- the chosen day
+
+function dayPanel() {
+  const date = parseDateKey(view.selected);
+  return h(
+    'div',
+    { class: 'day', id: 'day' },
+    h('h3', null, dayTitle(date), h('span', { class: 'chip' }, relativeDay(date))),
+    h('div', { id: 'day-summary', class: 'day__summary' }, daySummary()),
+    dayEditor(date),
+  );
+}
+
+function daySummary() {
+  const date = parseDateKey(view.selected);
+  const everyone = people();
+  const plan = dayPlan(everyone, date);
+  const out = [];
+  if (!plan.best) {
+    out.push(h('p', { class: 'result busy' }, together() ? 'Tenhle den to nevyjde: nemáte spolu volné ani 2 hodiny v kuse.' : 'Tenhle den nemáš volné ani 2 hodiny v kuse.'));
+  } else if (plan.best.status === FREE) {
+    out.push(h('p', { class: 'result free' }, heart('result-heart'), `${together() ? 'Oba můžete' : 'Můžeš'} ${timeRange(plan.best.from, plan.best.to)}`));
+  } else {
+    out.push(h('p', { class: 'result maybe' }, `Záleží na: ${plan.best.dependsOn.map((x) => x.name).join(', ')} · ${timeRange(plan.best.from, plan.best.to)}`));
+    for (const d of plan.best.dependsOn.filter((x) => x.note)) out.push(h('p', { class: 'note' }, `${d.name}: „${d.note}“`));
+  }
+  out.push(
+    h(
+      'ul',
+      { class: 'people' },
+      everyone.map((p) => {
+        const ranges = rangesOn(p.schedule, date);
+        const words = p.isMe ? MY_KIND : THEIR_KIND;
+        const text = ranges.length ? ranges.map((r) => rangeText(r, words)).join(', ') : p.isMe ? 'můžu celý den' : 'může celý den';
+        return h('li', null, h('b', null, p.isMe ? `${p.name} (ty)` : p.name), `: ${text}`);
+      }),
+    ),
+  );
+  return out;
+}
+
+function dayEditor(date) {
+  const key = dateKey(date);
+  const entry = view.schedule.days[key] ?? null;
+  const mode = entry?.mode ?? null;
+  const usual = weeklyRanges(view.schedule, weekday(date));
+
+  const body = [];
+  if (mode === null) {
+    body.push(h('p', { class: 'muted small' }, usual.length ? `Podle běžného týdne: ${usual.map((r) => rangeText(r)).join(', ')}.` : 'Podle běžného týdne máš celý den volno.'));
+  } else if (mode === BUSY || mode === MAYBE) {
+    body.push(
+      h(
+        'label',
+        { class: 'field' },
+        h('span', null, mode === MAYBE ? 'Na čem to záleží?' : 'Poznámka (nepovinné)'),
+        h('input', {
+          value: entry.note ?? '',
+          maxlength: 140,
+          placeholder: mode === MAYBE ? 'Třeba podle směny' : 'Třeba návštěva u babičky',
+          oninput: (e) => {
+            const current = view.schedule.days[key];
+            if (!current) return;
+            current.note = e.target.value;
+            scheduleSave();
+            refreshCalendar();
+          },
+        }),
+      ),
+    );
+  } else if (mode === CUSTOM) {
+    if (view.dayRows?.key !== key) view.dayRows = { key, rows: entry.ranges.map(rowFromRange) };
+    const rows = view.dayRows.rows;
+    const changed = () => {
+      const current = view.schedule.days[key];
+      if (!current || current.mode !== CUSTOM) return;
+      current.ranges = rangesFromRows(rows);
+      scheduleSave();
+      refreshCalendar();
+    };
+    body.push(
+      rows.map((row) =>
+        rangeRow(row, {
+          onChange: changed,
+          onRemove: () => {
+            rows.splice(rows.indexOf(row), 1);
+            changed();
+            render();
+          },
+        }),
+      ),
+      h('button', {
+        type: 'button',
+        class: 'link',
+        onclick: () => {
+          const row = newRow();
+          rows.push(row);
+          render();
+          focusRow(row.uid);
+        },
+      }, rows.length ? '+ Další čas' : '+ Přidat čas'),
+      rows.length ? null : h('p', { class: 'muted small' }, 'Bez časů to znamená, že máš celý den volno.'),
+    );
   }
 
   return h(
     'div',
-    { class: 'notes stack' },
-    h('h3', null, 'Na čem to záleží?'),
-    h('p', { class: 'muted small' }, 'Tvůj protějšek to uvidí u společných termínů.'),
-    items.map((item) =>
-      h(
-        'label',
-        { class: 'note-row' },
-        h('span', { class: 'note-day' }, h('span', { class: 'swatch maybe' }), item.label),
-        h('input', {
-          value: schedule.notes[item.key] ?? '',
-          maxlength: 140,
-          placeholder: item.fallback || 'Např. podle toho, kdy skončím v práci',
-          oninput: (e) => {
-            if (e.target.value.trim()) schedule.notes[item.key] = e.target.value;
-            else delete schedule.notes[item.key];
-            scheduleSave();
-          },
-        }),
-      ),
+    { class: 'day__editor' },
+    h('p', { class: 'label', id: 'day-mode-label' }, 'Tvůj den'),
+    h(
+      'div',
+      { class: 'segmented', role: 'group', 'aria-labelledby': 'day-mode-label' },
+      DAY_MODES.map((m) => h('button', { type: 'button', 'aria-pressed': String(mode === m.mode), onclick: () => setDayMode(key, m.mode) }, m.label)),
     ),
+    body,
   );
+}
+
+function setDayMode(key, mode) {
+  const days = view.schedule.days;
+  const before = days[key] ?? null;
+  if (mode === null) {
+    delete days[key];
+  } else if (mode === CUSTOM) {
+    // start from what applies today, so only the difference needs typing
+    const date = parseDateKey(key);
+    let ranges = rangesOn(view.schedule, date);
+    if (ranges.length === 1 && isWholeDay(ranges[0])) ranges = [{ ...ranges[0], from: DAY_START, to: DAY_END }];
+    days[key] = { mode: CUSTOM, ranges: ranges.map((r) => ({ from: r.from, to: r.to, kind: r.kind, note: r.note ?? '' })) };
+    view.dayRows = { key, rows: days[key].ranges.length ? days[key].ranges.map(rowFromRange) : [newRow()] };
+  } else {
+    days[key] = { mode, ...(before?.note && mode !== FREE ? { note: before.note } : {}) };
+  }
+  scheduleSave();
+  render();
+  if (mode === CUSTOM) {
+    const empty = view.dayRows.rows.find((row) => !row.from);
+    if (empty) focusRow(empty.uid);
+  }
 }
 
 // ---------------------------------------------------------------- saving
@@ -851,102 +1049,3 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) flushOnLeave();
 });
 window.addEventListener('pagehide', flushOnLeave);
-
-// ---------------------------------------------------------------- together
-
-function sharedPanel() {
-  const other = partner();
-  if (!other) {
-    return h(
-      'section',
-      { class: 'panel stack' },
-      h('h2', null, 'Společné termíny'),
-      h('p', { class: 'muted' }, 'Jakmile se tvůj protějšek připojí a zaklikne, kdy nemůže, ukážeme vám tady nejlepší dny.'),
-    );
-  }
-
-  const everyone = people();
-  const best = findBestDays(everyone, { days: PLAN_DAYS, limit: 5 });
-
-  return h(
-    'section',
-    { class: 'panel stack' },
-    h('div', { class: 'panel-head' }, h('h2', null, 'Nejlepší termíny'), h('p', { class: 'muted' }, 'Na příští 4 týdny. Nejdřív dny, kdy můžete oba určitě.')),
-    best.length
-      ? h('ol', { class: 'best-list' }, best.map(bestCard))
-      : h('p', { class: 'empty' }, 'V příštích 4 týdnech nemáte spolu volné ani 2 hodiny v kuse. Zkuste si něco uvolnit.'),
-    h('h3', null, 'Týden po hodinách'),
-    weekNav('sharedWeek'),
-    sharedGrid(everyone),
-    h(
-      'ul',
-      { class: 'legend' },
-      h('li', null, h('span', { class: 'swatch both' }), 'Oba můžete'),
-      h('li', null, h('span', { class: 'swatch maybe' }), 'Záleží'),
-      h('li', null, h('span', { class: 'swatch blocked' }), 'Někdo nemůže'),
-    ),
-    h('p', { class: 'detail', 'aria-live': 'polite' }, view.detail ?? 'Klepni na hodinu a uvidíš, kdo může.'),
-  );
-}
-
-function bestCard(day) {
-  const wd = weekday(day.date);
-  return h(
-    'li',
-    { class: `best ${day.status}` },
-    h(
-      'div',
-      { class: 'best-date' },
-      h('span', { class: 'best-wd' }, capitalize(DAY_LONG[wd])),
-      h('span', { class: 'best-num' }, fmtDate(day.date)),
-      h('span', { class: 'chip' }, relativeDay(day.date)),
-    ),
-    h(
-      'div',
-      { class: 'best-body' },
-      h('p', { class: 'best-time' }, `${fmtHour(day.start)} – ${fmtHour(day.end)}`, h('span', { class: 'best-length' }, hoursLabel(day.hours))),
-      day.status === FREE
-        ? h('span', { class: 'badge free' }, heart('badge-heart'), 'Oba můžete')
-        : h('span', { class: 'badge maybe' }, `Záleží na: ${day.dependsOn.map((d) => d.name).join(', ')}`),
-      day.dependsOn.filter((d) => d.note).map((d) => h('p', { class: 'note' }, `${d.name}: „${d.note}“`)),
-    ),
-  );
-}
-
-function sharedGrid(everyone) {
-  const today = new Date();
-  const cols = DAY_SHORT.map((title, wd) => {
-    const date = addDays(view.sharedWeek, wd);
-    return { wd, title, date, today: sameDay(date, today) };
-  });
-  const grid = gridSkeleton(cols);
-  grid.classList.add('shared');
-  grid.setAttribute('aria-label', 'Společný týden');
-
-  for (const hour of HOURS) {
-    grid.append(hourHead(hour));
-    for (const col of cols) {
-      const states = everyone.map((p) => stateAt(p.schedule, col.date, hour));
-      const parts = everyone.map((p, i) => {
-        const note = states[i] === MAYBE ? noteFor(p.schedule, col.date) : '';
-        return `${p.name}: ${THEIR_LABEL[states[i]]}${note ? ` („${note}“)` : ''}`;
-      });
-      const text = `${capitalize(DAY_LONG[col.wd])} ${fmtDate(col.date)}, ${hour}:00–${hour + 1}:00 · ${parts.join(' · ')}`;
-      grid.append(
-        h('button', {
-          type: 'button',
-          class: `cell${isPast(col, hour) ? ' past' : ''}`,
-          dataset: { state: combine(states) },
-          'aria-label': text,
-          title: text,
-          onclick: () => {
-            view.detail = text;
-            const el = app.querySelector('.detail');
-            if (el) el.textContent = text;
-          },
-        }),
-      );
-    }
-  }
-  return grid;
-}

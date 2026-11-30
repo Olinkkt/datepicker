@@ -7,13 +7,17 @@ The app is in Czech and called **Kebábkův date picker**.
 ## What works now
 
 - **Create a couple** and send the link (or the 8-character code) to the other person.
-- **Mark when you can't**: drag over the hours in a week grid. Three brushes:
-  - **Nemůžu** – I can't
-  - **Záleží** – it depends, with an optional note saying on what ("záleží na směně")
-  - **Můžu** – clears a slot
-  Starting a drag on a slot that already has the chosen state clears it instead. Click a day or an hour label to fill the whole column or row.
-- **Každý týden** (every week): a repeating schedule for school, work or training. Any concrete week can override it.
-- **Společně** (together): the best days in the next 4 weeks, with days you're both surely free first, and a week view showing where you overlap.
+- **Your usual week**: the first time you open the couple page, a card asks when you usually can't. Type times
+  per weekday ("8:00 – 15:00", "8", "1430" and "16.30" all work), choose **Nemůžu** (can't) or **Záleží**
+  (depends) and add a note if you like. It repeats every week; "Upravit" changes it later.
+- **One calendar** for the next six weeks: green when you can both make it (2 hours or more between 8:00 and
+  midnight), amber when it depends, grey when it doesn't work. Hearts mark the three best days, which are also
+  listed under the calendar.
+- **Tap a day** to see who can when, and to change just that date: as usual, **Můžu**, **Nemůžu**, **Záleží**
+  (with a note), or your own typed times.
+
+Schedules saved by the first version (hour slots) are converted automatically when the server starts; the
+original file is kept as `data/db.before-calendar.json`.
 
 Date ideas and swiping are not built yet.
 

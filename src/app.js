@@ -2,22 +2,24 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomInt, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { migrateData } from './migrate.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
 const CODE_LENGTH = 8;
 const MAX_BODY_BYTES = 256 * 1024;
-const MAX_ENTRIES = 6000;
 const MAX_NAME = 40;
 const MAX_NOTE = 140;
 const KEEP_PAST_DAYS = 30;
 
-const SLOT_KEY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3])$/;
-const WEEKLY_KEY = /^[0-6]T([01]\d|2[0-3])$/;
-const NOTE_KEY = /^(\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])|w[0-6])$/;
-const SLOT_STATES = new Set(['busy', 'maybe', 'free']);
-const WEEKLY_STATES = new Set(['busy', 'maybe']);
+const MAX_WEEKLY = 100;
+const MAX_DAYS = 400;
+const MAX_DAY_RANGES = 24;
+const DAY_MINUTES = 24 * 60;
+const DATE_KEY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const RANGE_KINDS = new Set(['busy', 'maybe']);
+const DAY_MODES = new Set(['free', 'busy', 'maybe', 'custom']);
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -53,9 +55,11 @@ class HttpError extends Error {
 /** In-memory data with debounced, atomic writes to a JSON file (or no file at all, for tests). */
 export async function createStore(file) {
   let data = { couples: {} };
+  let raw = null;
   if (file) {
     try {
-      data = JSON.parse(await readFile(file, 'utf8'));
+      raw = await readFile(file, 'utf8');
+      data = JSON.parse(raw);
     } catch (err) {
       if (err.code !== 'ENOENT') throw err;
     }
@@ -69,6 +73,18 @@ export async function createStore(file) {
     const tmp = `${file}.tmp`;
     await writeFile(tmp, JSON.stringify(data));
     await rename(tmp, file);
+  }
+
+  // Schedules saved by the first version (hour slots) are converted to time ranges once; the old file
+  // is kept next to the new one.
+  const converted = migrateData(data);
+  if (converted && file) {
+    const backup = file.replace(/\.json$/, '') + '.before-calendar.json';
+    await writeFile(backup, raw, { flag: 'wx' }).catch((err) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
+    await flush();
+    console.log(`Převedeno ${converted} rozvrhů na nový formát (záloha: ${path.basename(backup)}).`);
   }
 
   return {
@@ -172,37 +188,55 @@ function addMember(couple, rawName) {
   }
   const member = { id: randomUUID(), name, joinedAt: new Date().toISOString() };
   couple.members.push(member);
-  couple.schedules[member.id] = { slots: {}, weekly: {}, notes: {} };
+  couple.schedules[member.id] = { weekly: [], days: {}, weeklySet: false };
   return member;
 }
 
-function validateSchedule(body) {
-  if (!isPlainObject(body)) throw new HttpError(400, 'Neplatný rozvrh.');
-  const cutoff = new Date(Date.now() - KEEP_PAST_DAYS * 86_400_000).toISOString().slice(0, 10);
-  const schedule = { slots: {}, weekly: {}, notes: {} };
-  let entries = 0;
+const invalid = () => new HttpError(400, 'Neplatný rozvrh.');
 
-  for (const [field, keyPattern, isValid] of [
-    ['slots', SLOT_KEY, (v) => SLOT_STATES.has(v)],
-    ['weekly', WEEKLY_KEY, (v) => WEEKLY_STATES.has(v)],
-    ['notes', NOTE_KEY, (v) => typeof v === 'string' && v.length <= MAX_NOTE],
-  ]) {
-    const value = body[field] ?? {};
-    if (!isPlainObject(value)) throw new HttpError(400, 'Neplatný rozvrh.');
-    for (const [key, v] of Object.entries(value)) {
-      if (!keyPattern.test(key) || !isValid(v)) throw new HttpError(400, 'Neplatný rozvrh.');
-      if (++entries > MAX_ENTRIES) throw new HttpError(413, 'Rozvrh je moc velký.');
-      const isDated = field === 'slots' || (field === 'notes' && !key.startsWith('w'));
-      if (isDated && key.slice(0, 10) < cutoff) continue; // drop entries for long-past dates
-      if (field === 'notes') {
-        const note = v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
-        if (note) schedule.notes[key] = note;
-      } else {
-        schedule[field][key] = v;
-      }
+function cleanNote(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' || value.length > MAX_NOTE) throw invalid();
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+}
+
+/** A time range in minutes after midnight: 0 <= from < to <= 1440. */
+function cleanRange(r) {
+  if (
+    !isPlainObject(r) || !Number.isInteger(r.from) || !Number.isInteger(r.to) ||
+    r.from < 0 || r.to > DAY_MINUTES || r.from >= r.to || !RANGE_KINDS.has(r.kind)
+  ) throw invalid();
+  return { from: r.from, to: r.to, kind: r.kind, note: cleanNote(r.note) };
+}
+
+/** The shape is described in public/planner.js (emptySchedule). */
+function validateSchedule(body) {
+  if (!isPlainObject(body)) throw invalid();
+  const weeklyIn = body.weekly ?? [];
+  const daysIn = body.days ?? {};
+  if (!Array.isArray(weeklyIn) || !isPlainObject(daysIn)) throw invalid();
+  if (body.weeklySet !== undefined && typeof body.weeklySet !== 'boolean') throw invalid();
+  if (weeklyIn.length > MAX_WEEKLY || Object.keys(daysIn).length > MAX_DAYS) throw new HttpError(413, 'Rozvrh je moc velký.');
+
+  const weekly = weeklyIn.map((r) => {
+    if (!isPlainObject(r) || !Number.isInteger(r.day) || r.day < 0 || r.day > 6) throw invalid();
+    return { day: r.day, ...cleanRange(r) };
+  });
+
+  const cutoff = new Date(Date.now() - KEEP_PAST_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const days = {};
+  for (const [key, d] of Object.entries(daysIn)) {
+    if (!DATE_KEY.test(key) || !isPlainObject(d) || !DAY_MODES.has(d.mode)) throw invalid();
+    const entry = { mode: d.mode };
+    const note = cleanNote(d.note);
+    if (note) entry.note = note;
+    if (d.mode === 'custom') {
+      if (!Array.isArray(d.ranges) || d.ranges.length > MAX_DAY_RANGES) throw invalid();
+      entry.ranges = d.ranges.map(cleanRange);
     }
+    if (key >= cutoff) days[key] = entry; // long-past dates are dropped
   }
-  return schedule;
+  return { weekly, days, weeklySet: body.weeklySet === true };
 }
 
 function isPlainObject(v) {

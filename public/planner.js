@@ -1,22 +1,27 @@
-// Shared planning logic: used by the browser app and by the Node tests.
-// No DOM access in this file.
+// Shared planning logic: used by the browser app, the server (data migration) and the Node tests.
+// No DOM access in this file. Times are minutes after midnight: 8:00 is 480, midnight at the end is 1440.
 
 export const FREE = 'free';
 export const MAYBE = 'maybe';
 export const BUSY = 'busy';
+export const CUSTOM = 'custom';
 
-// Hours shown in the planner: slot 8 means 8:00–9:00, the last slot is 23:00–24:00.
-export const FIRST_HOUR = 8;
-export const LAST_HOUR = 24;
-export const HOURS = Array.from({ length: LAST_HOUR - FIRST_HOUR }, (_, i) => FIRST_HOUR + i);
-
-// A window this long counts as "enough for a date"; longer ones don't rank higher.
-const ENOUGH_HOURS = 4;
+/** The part of the day a date can happen in, and how long a window must be to count. */
+export const DAY_START = 8 * 60;
+export const DAY_END = 24 * 60;
+export const MIN_WINDOW = 2 * 60;
+// A window this long is "enough for a date"; longer ones don't rank higher.
+const ENOUGH = 4 * 60;
 
 export const pad = (n) => String(n).padStart(2, '0');
 
 export function dateKey(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function parseDateKey(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d);
 }
 
 /** 0 = Monday … 6 = Sunday */
@@ -34,59 +39,90 @@ export function addDays(date, days) {
   return d;
 }
 
+/** The Monday that starts the week of `date`. */
 export function startOfWeek(date) {
   const d = startOfDay(date);
   return addDays(d, -weekday(d));
 }
 
-export const slotKey = (date, hour) => `${dateKey(date)}T${pad(hour)}`;
-export const weeklyKey = (wd, hour) => `${wd}T${pad(hour)}`;
-export const weeklyNoteKey = (wd) => `w${wd}`;
+// ---------------------------------------------------------------- typed times
 
+/**
+ * Read a typed time: "8", "8:30", "8.30", "8,30", "8 30", "830", "1430", "24:00".
+ * Returns minutes after midnight, null for an empty field, NaN for anything else.
+ */
+export function parseTime(text) {
+  const t = String(text ?? '').trim().replace(/\s*h$/i, '');
+  if (!t) return null;
+  const m = t.match(/^(\d{1,2})(?:\s*[:.,\s]\s*(\d{2}))?$/) || t.match(/^(\d{1,2})(\d{2})$/);
+  if (!m) return NaN;
+  const hours = Number(m[1]);
+  const minutes = m[2] === undefined ? 0 : Number(m[2]);
+  if (hours > 24 || minutes > 59 || (hours === 24 && minutes > 0)) return NaN;
+  return hours * 60 + minutes;
+}
+
+export function formatTime(minutes) {
+  return `${Math.floor(minutes / 60)}:${pad(minutes % 60)}`;
+}
+
+/**
+ * Read a typed "from – to" pair. Returns { range: { from, to } }, { incomplete: true } while a field is
+ * empty, or { error } with a message to show. An end of 0:00 means midnight at the end of the day.
+ */
+export function readRange(fromText, toText) {
+  const from = parseTime(fromText);
+  const typedTo = parseTime(toText);
+  if (from === null || typedTo === null) return { incomplete: true };
+  if (Number.isNaN(from) || Number.isNaN(typedTo)) return { error: 'Napiš čas jako 8:00 nebo 14:30.' };
+  const to = typedTo === 0 ? DAY_END : typedTo;
+  if (from >= DAY_END) return { error: 'Začátek může být nejpozději 23:59.' };
+  if (to <= from) return { error: 'Konec musí být po začátku, nejpozději ve 24:00.' };
+  return { range: { from, to } };
+}
+
+// ---------------------------------------------------------------- schedules
+
+/**
+ * A person's schedule:
+ *   weekly     [{ day: 0-6, from, to, kind: 'busy' | 'maybe', note }]  the usual week, repeats every week
+ *   days       { 'YYYY-MM-DD': { mode, note?, ranges? } }              one date set by hand:
+ *              mode 'free' (all day free), 'busy', 'maybe' (all day), or 'custom' (only its ranges apply)
+ *   weeklySet  true once the person has filled in (or skipped) the usual week
+ */
 export function emptySchedule() {
-  return { slots: {}, weekly: {}, notes: {} };
+  return { weekly: [], days: {}, weeklySet: false };
 }
 
 export function normalizeSchedule(schedule) {
-  return {
-    slots: { ...(schedule?.slots ?? {}) },
-    weekly: { ...(schedule?.weekly ?? {}) },
-    notes: { ...(schedule?.notes ?? {}) },
-  };
+  const weekly = Array.isArray(schedule?.weekly) ? schedule.weekly.map((r) => ({ ...r })) : [];
+  const days = {};
+  const source = schedule?.days;
+  if (source && typeof source === 'object' && !Array.isArray(source)) {
+    for (const [key, entry] of Object.entries(source)) {
+      days[key] = { ...entry, ...(Array.isArray(entry.ranges) ? { ranges: entry.ranges.map((r) => ({ ...r })) } : {}) };
+    }
+  }
+  return { weekly, days, weeklySet: Boolean(schedule?.weeklySet) };
 }
 
-/** State from the repeating weekly schedule only. */
-export function weeklyStateAt(schedule, wd, hour) {
-  return schedule?.weekly?.[weeklyKey(wd, hour)] ?? FREE;
+const byStart = (a, b) => a.from - b.from || a.to - b.to;
+
+export function weeklyRanges(schedule, wd) {
+  return (schedule?.weekly ?? []).filter((r) => r.day === wd).sort(byStart);
 }
 
-/** Effective state for a concrete date: a date-specific entry wins over the weekly one. */
-export function stateAt(schedule, date, hour) {
-  return schedule?.slots?.[slotKey(date, hour)] ?? weeklyStateAt(schedule, weekday(date), hour);
+export function dayEntry(schedule, date) {
+  return schedule?.days?.[dateKey(date)] ?? null;
 }
 
-/** True when the state on this date comes from the weekly schedule, not a date-specific entry. */
-export function isInherited(schedule, date, hour) {
-  return !(slotKey(date, hour) in (schedule?.slots ?? {})) && weeklyStateAt(schedule, weekday(date), hour) !== FREE;
-}
-
-/** Set the state for one hour on a concrete date. Stores only what differs from the weekly schedule. */
-export function setSlot(schedule, date, hour, state) {
-  const key = slotKey(date, hour);
-  if (state === weeklyStateAt(schedule, weekday(date), hour)) delete schedule.slots[key];
-  else schedule.slots[key] = state;
-}
-
-export function setWeekly(schedule, wd, hour, state) {
-  const key = weeklyKey(wd, hour);
-  if (state === FREE) delete schedule.weekly[key];
-  else schedule.weekly[key] = state;
-}
-
-/** Note explaining a "depends" for a date, falling back to the weekly note for that weekday. */
-export function noteFor(schedule, date) {
-  const notes = schedule?.notes ?? {};
-  return (notes[dateKey(date)] || notes[weeklyNoteKey(weekday(date))] || '').trim();
+/** The ranges that apply on a date: the date's own entry when it has one, else the usual week. */
+export function rangesOn(schedule, date) {
+  const entry = dayEntry(schedule, date);
+  if (!entry) return weeklyRanges(schedule, weekday(date));
+  if (entry.mode === FREE) return [];
+  if (entry.mode === BUSY || entry.mode === MAYBE) return [{ from: 0, to: DAY_END, kind: entry.mode, note: entry.note ?? '' }];
+  return [...(entry.ranges ?? [])].sort(byStart);
 }
 
 export function combine(states) {
@@ -95,69 +131,105 @@ export function combine(states) {
   return FREE;
 }
 
-function runs(row, keep) {
-  const out = [];
-  let start = -1;
-  row.forEach((cell, i) => {
-    if (keep(cell)) {
-      if (start < 0) start = i;
-    } else if (start >= 0) {
-      out.push(row.slice(start, i));
-      start = -1;
+function stateIn(ranges, from, to) {
+  let state = FREE;
+  for (const r of ranges) {
+    if (r.from < to && r.to > from) {
+      if (r.kind === BUSY) return BUSY;
+      state = MAYBE;
     }
-  });
-  if (start >= 0) out.push(row.slice(start));
+  }
+  return state;
+}
+
+/** Cut [start, end) at every range edge, so each piece has one state per person. */
+export function segments(people, date, start = DAY_START, end = DAY_END) {
+  const ranges = people.map((p) => rangesOn(p.schedule, date));
+  const cuts = new Set([start, end]);
+  for (const list of ranges) {
+    for (const r of list) {
+      if (r.from > start && r.from < end) cuts.add(r.from);
+      if (r.to > start && r.to < end) cuts.add(r.to);
+    }
+  }
+  const points = [...cuts].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const states = ranges.map((list) => stateIn(list, points[i], points[i + 1]));
+    out.push({ from: points[i], to: points[i + 1], states, combined: combine(states) });
+  }
   return out;
 }
 
-const longest = (list) => list.reduce((best, r) => (r.length > best.length ? r : best));
-
-function bestWindow(row, minHours, peopleCount) {
-  const free = runs(row, (c) => c.combined === FREE).filter((r) => r.length >= minHours);
-  if (free.length) {
-    const r = longest(free);
-    return { status: FREE, start: r[0].hour, end: r.at(-1).hour + 1, hours: r.length, dependsOn: [] };
-  }
-  const open = runs(row, (c) => c.combined !== BUSY).filter((r) => r.length >= minHours);
-  if (open.length) {
-    const r = longest(open);
-    const dependsOn = [];
-    for (let p = 0; p < peopleCount; p++) {
-      if (r.some((c) => c.states[p] === MAYBE)) dependsOn.push(p);
+function runs(segs, keep) {
+  const out = [];
+  let current = null;
+  for (const s of segs) {
+    if (!keep(s)) {
+      current = null;
+    } else if (current) {
+      current.to = s.to;
+      current.segs.push(s);
+    } else {
+      current = { from: s.from, to: s.to, segs: [s] };
+      out.push(current);
     }
-    return { status: MAYBE, start: r[0].hour, end: r.at(-1).hour + 1, hours: r.length, dependsOn };
   }
-  return null;
+  return out;
+}
+
+const longest = (list) => list.reduce((best, w) => (w.to - w.from > best.to - best.from ? w : best));
+
+function notesIn(ranges, from, to) {
+  const notes = ranges.filter((r) => r.kind === MAYBE && r.from < to && r.to > from).map((r) => (r.note ?? '').trim());
+  return [...new Set(notes.filter(Boolean))].join(', ');
 }
 
 /**
- * Find the best days for everyone in `people` ([{ name, schedule }]).
- * A day's best window is its longest stretch where nobody is busy (at least `minHours`).
- * Days where everyone is surely free rank above days that "depend";
- * then longer windows win (up to ENOUGH_HOURS), then the sooner day.
+ * The plan for one day and everyone in `people` ([{ name, schedule }]): its best window, or null.
+ * The best window is the longest stretch where everyone is surely free (2 hours or more); without one,
+ * the longest stretch where nobody is busy but someone's answer is "depends".
  */
-export function findBestDays(people, { now = new Date(), days = 28, minHours = 2, limit = 5 } = {}) {
+export function dayPlan(people, date, now = new Date()) {
+  const day = startOfDay(date);
+  const today = startOfDay(now);
+  if (day < today) return { date: day, past: true, best: null };
+  let start = DAY_START;
+  if (day.getTime() === today.getTime()) {
+    start = Math.max(DAY_START, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30);
+  }
+  if (DAY_END - start < MIN_WINDOW) return { date: day, past: false, best: null };
+
+  const segs = segments(people, day, start, DAY_END);
+  const free = runs(segs, (s) => s.combined === FREE).filter((w) => w.to - w.from >= MIN_WINDOW);
+  if (free.length) {
+    const w = longest(free);
+    return { date: day, past: false, best: { status: FREE, from: w.from, to: w.to, dependsOn: [] } };
+  }
+  const open = runs(segs, (s) => s.combined !== BUSY).filter((w) => w.to - w.from >= MIN_WINDOW);
+  if (open.length) {
+    const w = longest(open);
+    const dependsOn = people.flatMap((p, i) =>
+      w.segs.some((s) => s.states[i] === MAYBE) ? [{ name: p.name, note: notesIn(rangesOn(p.schedule, day), w.from, w.to) }] : [],
+    );
+    return { date: day, past: false, best: { status: MAYBE, from: w.from, to: w.to, dependsOn } };
+  }
+  return { date: day, past: false, best: null };
+}
+
+/**
+ * The best days in the next `days` days: days when everyone is surely free first, then longer windows
+ * (up to 4 hours), then the sooner day. Each item: { date, status, from, to, dependsOn }.
+ */
+export function findBestDays(people, { now = new Date(), days = 28, limit = 5 } = {}) {
   const today = startOfDay(now);
   const found = [];
   for (let i = 0; i < days; i++) {
-    const date = addDays(today, i);
-    const firstHour = i === 0 ? Math.max(FIRST_HOUR, now.getHours() + 1) : FIRST_HOUR;
-    const row = [];
-    for (let hour = firstHour; hour < LAST_HOUR; hour++) {
-      const states = people.map((p) => stateAt(p.schedule, date, hour));
-      row.push({ hour, states, combined: combine(states) });
-    }
-    const best = bestWindow(row, minHours, people.length);
-    if (!best) continue;
-    const dependsOn = best.dependsOn.map((p) => ({ name: people[p].name, note: noteFor(people[p].schedule, date) }));
-    found.push({ date, ...best, dependsOn });
+    const plan = dayPlan(people, addDays(today, i), now);
+    if (plan.best) found.push({ date: plan.date, ...plan.best });
   }
   const rank = (d) => (d.status === FREE ? 0 : 1);
-  found.sort(
-    (a, b) =>
-      rank(a) - rank(b) ||
-      Math.min(b.hours, ENOUGH_HOURS) - Math.min(a.hours, ENOUGH_HOURS) ||
-      a.date - b.date,
-  );
+  const length = (d) => Math.min(d.to - d.from, ENOUGH);
+  found.sort((a, b) => rank(a) - rank(b) || length(b) - length(a) || a.date - b.date);
   return found.slice(0, limit);
 }
