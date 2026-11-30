@@ -1,7 +1,7 @@
 import {
   BUSY, CUSTOM, DAY_END, DAY_START, FREE, MAYBE,
   addDays, curfewOn, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, ownRangesOn, parseDateKey,
-  parseTime, rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
+  pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
 } from './planner.js';
 import {
   ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, deckFor, matchesOf, plansOf, plansOn, voteOf,
@@ -341,6 +341,7 @@ function leaveCouple() {
   flushOnLeave();
   clearInterval(view.pollTimer);
   clearTimeout(view.saveTimer);
+  view.onboarding?.remove();
   view = null;
   toast(null);
 }
@@ -352,6 +353,7 @@ async function loadCouple(v) {
     applyCouple(couple);
     render();
     enterOnce();
+    setTimeout(() => view === v && maybeOnboard(), 350);
     v.pollTimer = setInterval(() => poll(v), POLL_MS);
   } catch (err) {
     if (view !== v) return;
@@ -378,7 +380,7 @@ async function poll(v) {
     if (view !== v) return;
     if (couple.members.length !== v.couple.members.length) v.needsRender = true;
     applyCouple(couple);
-    const typing = app.contains(document.activeElement) && document.activeElement.matches('input, select');
+    const typing = Boolean(document.activeElement?.matches('input, select, textarea'));
     if (v.needsRender && !typing) {
       v.needsRender = false;
       render();
@@ -437,6 +439,8 @@ function chooseMe(memberId) {
   view.dayRows = null;
   render();
   enterOnce();
+  const v = view;
+  setTimeout(() => view === v && maybeOnboard(), 350);
 }
 
 // ---------------------------------------------------------------- who are you?
@@ -525,6 +529,7 @@ function renderCouple() {
     calendarCard(),
     ideasCard(),
   );
+  if (view.onboarding) drawOnboarding();
 }
 
 function inviteCard() {
@@ -601,7 +606,7 @@ function checkRows(rows) {
 }
 
 function focusRow(uid) {
-  app.querySelector(`[data-row="${uid}"] input`)?.focus();
+  document.querySelector(`[data-row="${uid}"] input`)?.focus(); // also inside the onboarding dialog
 }
 
 /**
@@ -685,7 +690,7 @@ function notePlaceholder(kind) {
 /** The usual week as a dropdown: one line when closed, the typed times when open. */
 function weeklyCard() {
   const first = !view.schedule.weeklySet;
-  const open = view.weeklyOpen ?? first;
+  const open = view.onboarding ? false : (view.weeklyOpen ?? first);
   if (open && !view.weeklyRows) startWeeklyEdit();
   return h(
     'section',
@@ -798,7 +803,7 @@ function finishWeekly() {
   });
 }
 
-function weeklyEditor() {
+function weeklyEditor({ inDialog = false } = {}) {
   if (!view.weeklyRows) startWeeklyEdit();
   const first = !view.schedule.weeklySet;
   const rows = view.weeklyRows;
@@ -847,21 +852,118 @@ function weeklyEditor() {
 
   return h(
     'div',
-    { class: 'wk-body', id: 'weekly-body' },
+    { class: 'wk-body', id: inDialog ? 'onboarding-body' : 'weekly-body' },
+    inDialog
+      ? null
+      : h(
+          'p',
+          { class: 'muted' },
+          'Napiš časy, kdy obvykle nemůžeš, třeba školu, práci nebo trénink. Platí to každý týden a jednotlivé dny pak změníš v kalendáři.',
+        ),
+    h('div', { class: 'wk-days' }, days),
+    curfewEditor(),
+    inDialog
+      ? h(
+          'div',
+          { class: 'actions onboarding__actions' },
+          h('button', { type: 'button', class: 'btn primary go', onclick: finishOnboarding }, rows.length ? 'Uložit' : 'Nemám pravidelný rozvrh'),
+          h('button', { type: 'button', class: 'link muted-link', onclick: () => closeOnboarding() }, 'Teď ne'),
+        )
+      : h(
+          'div',
+          { class: 'actions' },
+          h('button', { type: 'button', class: 'btn primary go', onclick: finishWeekly }, 'Hotovo'),
+          first && !rows.length ? h('button', { type: 'button', class: 'link', onclick: finishWeekly }, 'Nemám pravidelný rozvrh') : null,
+        ),
+  );
+}
+
+// ---------------------------------------------------------------- onboarding
+
+const onboardedKey = () => `onboarded:${view.code}:${view.meId}`;
+
+/** The first visit to a couple: a dialog asks for the usual week and the curfew (once; "Teď ne" counts). */
+function maybeOnboard() {
+  if (!view?.meId || !view.schedule || view.schedule.weeklySet || view.onboarding || storage.get(onboardedKey())) return;
+  startWeeklyEdit();
+  const dialog = h('dialog', { class: 'onboarding', 'aria-labelledby': 'onboarding-h' }, h('div', { id: 'onboarding-content', class: 'onboarding__content' }));
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault(); // Esc: close with the animation, same as "Teď ne"
+    closeOnboarding();
+  });
+  document.body.append(dialog);
+  view.onboarding = dialog;
+  render(); // folds the card behind and draws the dialog
+  dialog.showModal();
+  dialog.querySelector('h2')?.focus();
+  animateDialog(dialog, true);
+}
+
+function drawOnboarding() {
+  const content = document.getElementById('onboarding-content');
+  if (!content) return;
+  content.replaceChildren();
+  append(content, [
+    h('p', { class: 'onboarding__kicker' }, heart(), 'Vítej v páru'),
+    h('h2', { id: 'onboarding-h', tabindex: -1 }, `Ahoj ${me().name}, jaký máš běžný týden?`),
     h(
       'p',
       { class: 'muted' },
-      'Napiš časy, kdy obvykle nemůžeš, třeba školu, práci nebo trénink. Platí to každý týden a jednotlivé dny pak změníš v kalendáři.',
+      'Napiš, kdy obvykle nemůžeš (škola, práce, trénink) a do kolika musíš být doma. Kalendář z toho pozná, kdy můžete oba. Všechno půjde později změnit.',
     ),
-    h('div', { class: 'wk-days' }, days),
-    curfewEditor(),
-    h(
-      'div',
-      { class: 'actions' },
-      h('button', { type: 'button', class: 'btn primary go', onclick: finishWeekly }, 'Hotovo'),
-      first && !rows.length ? h('button', { type: 'button', class: 'link', onclick: finishWeekly }, 'Nemám pravidelný rozvrh') : null,
-    ),
-  );
+    weeklyEditor({ inDialog: true }),
+  ]);
+}
+
+function finishOnboarding() {
+  view.weeklyRows = view.weeklyRows.filter((row) => row.from.trim() || row.to.trim() || row.note.trim());
+  const curfewOk = checkCurfew();
+  if (!checkRows(view.weeklyRows) || !curfewOk) {
+    drawOnboarding();
+    const bad = view.weeklyRows.find((row) => row.error);
+    if (bad) focusRow(bad.uid);
+    else document.querySelector('.onboarding .curfew input')?.focus();
+    return;
+  }
+  view.schedule.weekly = rangesFromRows(view.weeklyRows);
+  view.schedule.weeklySet = true;
+  scheduleSave();
+  const hint = partner() ? 'V kalendáři teď vidíte, kdy můžete oba.' : 'Teď pošli odkaz svému protějšku.';
+  closeOnboarding(() => toast(`Uloženo. ${hint}`, 'saved', 3200));
+}
+
+function closeOnboarding(after) {
+  const v = view;
+  const dialog = v?.onboarding;
+  if (!dialog || v.onboardingClosing) return;
+  v.onboardingClosing = true;
+  storage.set(onboardedKey(), '1');
+  animateDialog(dialog, false).then(() => {
+    dialog.close();
+    dialog.remove();
+    if (view !== v) return;
+    v.onboarding = null;
+    v.onboardingClosing = false;
+    v.weeklyRows = null;
+    v.curfewDraft = null;
+    v.weeklyOpen = false; // the card stays folded; its header still asks for the week when it is not set
+    render();
+    after?.();
+  });
+}
+
+/** A modal enters from slightly below and smaller, centered (no trigger to grow from); the backdrop fades. */
+function animateDialog(dialog, opening) {
+  const reduce = reducedMotion();
+  const card = reduce ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(12px) scale(0.96)' }, { opacity: 1, transform: 'none' }];
+  const options = { duration: opening ? 280 : 200, easing: reduce ? 'ease' : EASE_OUT, fill: opening ? 'none' : 'forwards' };
+  const animation = dialog.animate(opening ? card : [...card].reverse(), options);
+  try {
+    dialog.animate(opening ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], { ...options, pseudoElement: '::backdrop' });
+  } catch {
+    /* a browser without backdrop animation just shows it */
+  }
+  return animation.finished.catch(() => {});
 }
 
 function curfewText() {
@@ -1806,7 +1908,44 @@ function plansList() {
   return [
     h('h3', null, 'Naplánovaná rande'),
     h('ul', { class: 'plans-list' }, list.map(planItem)),
+    list.filter((p) => p.status === ACCEPTED).length > 1
+      ? h('a', { class: 'link small plans-all', href: `api/couples/${view.code}/calendar.ics` }, 'Všechna domluvená rande do kalendáře')
+      : null,
   ];
+}
+
+const EVENT_MINUTES = 120; // as long as in src/ics.js: a date with a start time goes in for two hours
+
+/** "Do kalendáře" (a calendar file for Apple Calendar, Outlook and others) and "Google", agreed dates only. */
+function calendarLinks(plan) {
+  return h(
+    'span',
+    { class: 'plan__cal' },
+    h('a', { class: 'cal-link', href: `api/couples/${view.code}/plans/${encodeURIComponent(plan.id)}/calendar.ics` }, 'Do kalendáře'),
+    h('a', { class: 'cal-link', href: googleCalendarUrl(plan), target: '_blank', rel: 'noopener noreferrer' }, 'Google'),
+  );
+}
+
+function googleCalendarUrl(plan) {
+  const [y, m, d] = plan.date.split('-').map(Number);
+  const ymd = (dt) => `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}`;
+  const at = (dt) => `${ymd(dt)}T${pad(dt.getHours())}${pad(dt.getMinutes())}00`;
+  let dates;
+  if (plan.time == null) {
+    dates = `${ymd(new Date(y, m - 1, d))}/${ymd(new Date(y, m - 1, d + 1))}`;
+  } else {
+    const start = new Date(y, m - 1, d, 0, plan.time);
+    dates = `${at(start)}/${at(new Date(start.getTime() + EVENT_MINUTES * 60_000))}`;
+  }
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `Rande: ${plan.text}`,
+    dates,
+    details: `${view.couple.members.map((mm) => mm.name).join(' a ')}. Domluveno v Kebábkově date pickeru.`,
+  });
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zone) params.set('ctz', zone);
+  return `https://calendar.google.com/calendar/render?${params}`;
 }
 
 function planStatus(plan) {
@@ -1830,6 +1969,7 @@ function planItem(plan) {
       h('span', { class: 'plan__when' }, planWhen(plan)),
     ),
     planStatus(plan),
+    plan.status === ACCEPTED ? calendarLinks(plan) : null,
     confirming
       ? h(
           'span',

@@ -7,7 +7,9 @@ The app is in Czech and called **Kebábkův date picker**.
 ## What works now
 
 - **Create a couple** and send the link (or the 8-character code) to the other person.
-- **Your usual week**: the first time you open the couple page, a card asks when you usually can't. Type times
+- **Onboarding**: the first time you open your couple, a pop-up asks for your usual week and curfew ("Teď ne"
+  or Esc skips it, and it doesn't come back).
+- **Your usual week**: a card on the couple page holds when you usually can't. Type times
   per weekday ("8:00 – 15:00", "8", "1430" and "16.30" all work), choose **Nemůžu** (can't) or **Záleží**
   (depends) and add a note if you like. It repeats every week. Afterwards the card folds into one line
   ("Po, Út, St · večerka 22:00"); tap it to change the week.
@@ -28,6 +30,10 @@ The app is in Czech and called **Kebábkův date picker**.
   of the page saying whether the calendar shows you both free then, and answers **Jdu do toho**, **Jiný den**
   (a counter-proposal) or **Ne**. The one waiting is told the answer. Agreed dates get a filled dot in the
   calendar, proposals a ring, and both are listed under **Naplánovaná rande**.
+- **Agreed dates into your phone's calendar**: each agreed ("Domluveno") date has **Do kalendáře** (a calendar
+  file for Apple Calendar, Outlook and others, with a reminder an hour before) and **Google** (a pre-filled Google
+  Calendar event); with two or more there is one file for all of them. Proposals never go into a calendar.
+  A date with a time goes in for two hours, a date without one as an all-day event.
 - Saving happens on its own; a small message at the bottom says when changes are saved or a save failed.
 
 Schedules saved by the first version (hour slots) are converted automatically when the server starts; the
