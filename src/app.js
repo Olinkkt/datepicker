@@ -28,21 +28,13 @@ const CONTENT_TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
-// The landing page (built with the taste-skill kit) needs Google Fonts, inline style attributes and
-// two tiny inline scripts in <head>; those are allowed by hash only. test/app.test.js checks that every
-// inline script in public/*.html has its hash here.
-export const INLINE_SCRIPT_HASHES = [
-  "'sha256-tLacyvDXM7iOBdrKicHZHGDOpIjXw5dTwO25l/lTFaI='", // hero entrance: html.m-enter
-  "'sha256-1bYHHe3SE5ji7T/2HhIPPaOd3hoICy83QpaTDL+iRYk='", // moments guard: html.mo-js
-];
-
+// Everything comes from this server except the fonts (Instrument Sans, DM Mono from Google Fonts).
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy': [
     "default-src 'self'",
-    `script-src 'self' ${INLINE_SCRIPT_HASHES.join(' ')}`,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "style-src 'self' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data:",
     "base-uri 'none'",

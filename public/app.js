@@ -131,12 +131,8 @@ async function submitting(form, errorEl, action) {
 function route() {
   leaveCouple();
   const match = location.hash.match(/^#\/p\/([A-Za-z0-9]+)/);
-  if (match) {
-    openCouple(match[1].toUpperCase());
-  } else {
-    renderLanding();
-    if (location.hash === '#/kod') document.getElementById('code')?.focus();
-  }
+  if (match) openCouple(match[1].toUpperCase());
+  else renderLanding();
 }
 
 window.addEventListener('hashchange', route);
@@ -218,7 +214,6 @@ function renderLanding() {
       h('li', null, h('span', null, h('strong', null, 'Zaklikej'), ', kdy nemůžeš – nebo kdy to záleží.')),
       h('li', null, h('span', null, h('strong', null, 'Podívejte se'), ' na dny, kdy můžete oba.')),
     ),
-    h('p', { class: 'muted center small' }, h('a', { href: 'index.html' }, 'Jak to funguje')),
   );
 }
 
