@@ -6,7 +6,6 @@ import {
 import {
   ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, deckFor, matchesOf, plansOf, plansOn, voteOf,
 } from './ideas.js';
-import { SERVICES, SERVICE_NAMES } from './music.js';
 
 const app = document.getElementById('app');
 
@@ -30,7 +29,6 @@ const PLAN_DAYS = 28;
 const WEEKS = 6; // the calendar shows six weeks from the current one
 
 let view = null; // state of the open couple page, null on the landing page
-let musicSettings = null; // { spotify, apple }: what the server has switched on, read once per page load
 
 // ---------------------------------------------------------------- helpers
 
@@ -169,9 +167,8 @@ async function submitting(form, errorEl, action) {
 
 function route() {
   leaveCouple();
-  const match = location.hash.match(/^#\/p\/([A-Za-z0-9]+)(?:\/hudba\/([a-z]+))?/);
-  if (match?.[2]) history.replaceState(null, '', `#/p/${match[1]}`); // back from Spotify: keep the address clean
-  if (match) openCouple(match[1].toUpperCase(), match[2]);
+  const match = location.hash.match(/^#\/p\/([A-Za-z0-9]+)/);
+  if (match) openCouple(match[1].toUpperCase());
   else renderLanding();
 }
 
@@ -259,7 +256,7 @@ function renderLanding() {
 
 // ---------------------------------------------------------------- couple page
 
-function openCouple(code, musicResult = null) {
+function openCouple(code) {
   const today = new Date();
   view = {
     code,
@@ -280,12 +277,6 @@ function openCouple(code, musicResult = null) {
     planning: null, // the match whose "put it on the calendar" form is open
     dayPlanning: null, // the date whose "plan a match here" form is open
     confirmRemove: null, // the plan whose remove button asks once more
-    musicResult, // how a return from Spotify went, told once the page is drawn
-    musicStamp: null, // the music statuses the shared songs were fetched for
-    common: null, // what the two have in common (from the server)
-    musicBusy: null, // the service being connected
-    musicAllSongs: false,
-    musicAllArtists: false,
     dirty: false,
     saving: false,
     saveAgain: false,
@@ -308,18 +299,10 @@ function leaveCouple() {
 
 async function loadCouple(v) {
   try {
-    const [{ couple }, settings] = await Promise.all([
-      api(`/couples/${v.code}`),
-      musicSettings ?? api('/music/config').catch(() => ({ spotify: false, apple: false })),
-    ]);
+    const { couple } = await api(`/couples/${v.code}`);
     if (view !== v) return;
-    musicSettings = settings;
     applyCouple(couple);
     render();
-    if (v.meId) {
-      announceMusicResult();
-      loadMusic();
-    }
     v.pollTimer = setInterval(() => poll(v), POLL_MS);
   } catch (err) {
     if (view !== v) return;
@@ -354,7 +337,6 @@ async function poll(v) {
       refreshCalendar(); // the partner's changes; leaves every field as it is
       refreshIdeas();
       refreshPlans();
-      loadMusic();
     }
   } catch {
     /* try again on the next tick */
@@ -405,8 +387,6 @@ function chooseMe(memberId) {
   view.weeklyRows = null;
   view.dayRows = null;
   render();
-  announceMusicResult();
-  loadMusic(true);
 }
 
 // ---------------------------------------------------------------- who are you?
@@ -494,7 +474,6 @@ function renderCouple() {
     weeklyCard(),
     calendarCard(),
     ideasCard(),
-    musicCard(),
   );
 }
 
@@ -1851,245 +1830,6 @@ function announcePlanChanges() {
     }
   }
   if (message) toast(message[0], message[1], 5000);
-}
-
-// ---------------------------------------------------------------- shared music taste
-
-const MUSICKIT_URL = 'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
-const SONGS_SHOWN = 15;
-const ARTISTS_SHOWN = 16;
-
-/** How a return from Spotify (#/p/CODE/hudba/<result>) is told. */
-const MUSIC_RESULTS = {
-  ok: ['Hudba je propojená.', 'saved'],
-  zruseno: ['Propojení se nedokončilo.', ''],
-  pristup: ['Spotify nepovolil přístup. Je tvůj účet přidaný v aplikaci na Spotify Developer Dashboard (User Management)?', 'error'],
-  chyba: ['Hudbu se nepodařilo načíst. Zkus to prosím znovu.', 'error'],
-};
-
-function songCount(n) {
-  if (n === 1) return '1 písnička';
-  return n > 1 && n < 5 ? `${n} písničky` : `${n} písniček`;
-}
-
-function artistCountLabel(n) {
-  if (n === 1) return 'společný interpret';
-  return n > 1 && n < 5 ? 'společní interpreti' : 'společných interpretů';
-}
-
-/** Wait at most `ms` for an outside sign-in window, so a button never stays busy forever. */
-function withTimeout(promise, ms, message) {
-  let timer;
-  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })]).finally(() => clearTimeout(timer));
-}
-
-const musicOf = (memberId) => view.couple.musicStatus?.[memberId] ?? {};
-const hasMusic = (memberId) => SERVICES.some((s) => musicOf(memberId)[s]);
-const musicStamp = () => JSON.stringify(view.couple.musicStatus ?? {});
-
-/** Fetch what the two have in common, when someone's music changed since the last look. */
-async function loadMusic(force = false) {
-  const v = view;
-  const stamp = musicStamp();
-  if (!force && v.musicStamp === stamp) return;
-  v.musicStamp = stamp;
-  const other = partner();
-  if (!other || !hasMusic(v.meId) || !hasMusic(other.id)) {
-    v.common = null;
-    refreshMusic();
-    return;
-  }
-  try {
-    const { common } = await api(`/couples/${v.code}/music`);
-    if (view !== v) return;
-    v.common = common;
-  } catch {
-    v.musicStamp = null; // try again with the next poll
-  }
-  refreshMusic();
-}
-
-function musicCard() {
-  return h(
-    'section',
-    { class: 'card music', id: 'music', 'aria-labelledby': 'music-h' },
-    h('div', { class: 'card-head' }, h('h2', { id: 'music-h' }, 'Společná hudba')),
-    h('div', { id: 'music-body', class: 'music-body' }, musicBody()),
-  );
-}
-
-function musicBody() {
-  if (!musicSettings) return h('p', { class: 'muted small' }, 'Načítám…');
-  const services = SERVICES.filter((s) => musicSettings[s]);
-  if (!services.length) {
-    return h('p', { class: 'muted small' }, 'Propojení se Spotify a Apple Music tu zatím není zapnuté. Jak ho zapnout, je v README (soubor .env).');
-  }
-  const other = partner();
-  const out = [
-    h('p', { class: 'muted' }, 'Propoj svoji hudbu a uvidíte, které písničky a interpreti jsou vaši společní.'),
-    h('div', { class: 'music-connect' }, services.map(serviceRow)),
-  ];
-  if (!other) {
-    out.push(h('p', { class: 'muted small' }, 'Až se připojí tvůj protějšek a propojí svoji hudbu, uvidíte tu, co posloucháte oba.'));
-  } else if (!hasMusic(other.id)) {
-    out.push(h('p', { class: 'muted small' }, `${other.name}: zatím bez propojené hudby.`));
-  } else {
-    const theirs = SERVICES.filter((s) => musicOf(other.id)[s]).map((s) => SERVICE_NAMES[s]).join(' a ');
-    out.push(h('p', { class: 'muted small' }, `${other.name}: propojeno (${theirs}).`));
-  }
-  if (view.common) out.push(commonMusicView(view.common));
-  else if (other && hasMusic(other.id) && !hasMusic(view.meId)) out.push(h('p', { class: 'small' }, 'Propoj i svoji hudbu a hned uvidíte, co máte společné.'));
-  if (other) out.push(h('p', { class: 'muted small music-privacy' }, `${other.name} neuvidí tvoji celou knihovnu, jen to, co máte společné.`));
-  return out;
-}
-
-function serviceRow(service) {
-  const mine = musicOf(view.meId)[service];
-  const busy = view.musicBusy === service;
-  return h(
-    'div',
-    { class: `service service--${service}` },
-    h('span', { class: 'service__name' }, h('span', { class: 'service__dot', 'aria-hidden': 'true' }), SERVICE_NAMES[service]),
-    mine ? h('span', { class: 'muted small service__state' }, `✓ ${songCount(mine.tracks)} · ${fmtDate(new Date(mine.at))}`) : null,
-    h(
-      'span',
-      { class: 'service__actions' },
-      mine
-        ? [
-            h('button', { type: 'button', class: 'link', disabled: busy, onclick: () => connectMusic(service) }, busy ? 'Načítám…' : 'Aktualizovat'),
-            h('button', { type: 'button', class: 'link muted-link', disabled: busy, onclick: () => disconnectMusic(service) }, 'Odpojit'),
-          ]
-        : h('button', { type: 'button', class: 'btn primary', disabled: busy, onclick: () => connectMusic(service) }, busy ? (service === 'apple' ? 'Čekám na Apple…' : 'Načítám…') : `Připojit ${SERVICE_NAMES[service]}`),
-    ),
-  );
-}
-
-function commonMusicView(common) {
-  const me = view.meId;
-  const other = partner();
-  const out = [
-    h(
-      'div',
-      { class: 'taste' },
-      h('p', { class: 'taste__score' }, h('strong', null, `${common.score} %`), h('span', null, 'shoda vkusu')),
-      h('p', { class: 'taste__count' }, h('strong', null, common.trackCount), h('span', null, `${songCount(common.trackCount).replace(/^\d+ /, '')} máte oba`)),
-      h('p', { class: 'taste__count' }, h('strong', null, common.artistCount), h('span', null, artistCountLabel(common.artistCount))),
-    ),
-  ];
-  if (!common.trackCount && !common.artistCount) {
-    out.push(h('p', { class: 'muted' }, 'Zatím nic společného. Pusťte si navzájem něco svého.'));
-    return out;
-  }
-  if (common.artists.length) {
-    const all = view.musicAllArtists;
-    out.push(
-      h('h3', null, 'Společní interpreti'),
-      h('ul', { class: 'artist-chips' }, common.artists.slice(0, all ? undefined : ARTISTS_SHOWN).map((a) =>
-        h('li', { class: a.topFor.length === 2 ? 'is-both' : null, title: a.topFor.length === 2 ? 'Oba je posloucháte nejvíc' : null }, a.name),
-      )),
-      common.artists.length > ARTISTS_SHOWN
-        ? h('button', { type: 'button', class: 'link', onclick: () => { view.musicAllArtists = !all; refreshMusic(); } }, all ? 'Méně' : `Všichni (${common.artistCount})`)
-        : null,
-    );
-  }
-  if (common.tracks.length) {
-    const all = view.musicAllSongs;
-    out.push(
-      h('h3', null, 'Písničky, které máte oba'),
-      h('ol', { class: 'songs' }, common.tracks.slice(0, all ? undefined : SONGS_SHOWN).map((t) => {
-        const url = t.urls[me] ?? t.urls[other?.id] ?? null;
-        return h(
-          'li',
-          null,
-          h('span', { class: 'song__text' }, h('strong', null, t.title), h('span', { class: 'muted' }, ` · ${t.artist}`)),
-          t.topFor.length === 2 ? h('span', { class: 'badge free' }, 'oba často') : null,
-          url ? h('a', { class: 'song__play', href: url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Pustit ${t.title}` }, 'Pustit') : null,
-        );
-      })),
-      common.tracks.length > SONGS_SHOWN
-        ? h('button', { type: 'button', class: 'link', onclick: () => { view.musicAllSongs = !all; refreshMusic(); } }, all ? 'Méně' : `Všechny (${common.trackCount})`)
-        : null,
-    );
-  }
-  return out;
-}
-
-async function connectMusic(service) {
-  const v = view;
-  v.musicBusy = service;
-  refreshMusic();
-  try {
-    if (service === 'spotify') {
-      // the server signs in with Spotify and sends the browser back to this page
-      const { url } = await api(`/couples/${v.code}/members/${v.meId}/music/spotify/start`, {
-        method: 'POST',
-        body: { returnTo: `${location.origin}${location.pathname}` },
-      });
-      toast('Přesměrovávám na Spotify…', '', 0);
-      location.assign(url);
-      return;
-    }
-    const MusicKit = await withTimeout(loadMusicKit(), 20_000, 'Apple Music se nepodařilo načíst.');
-    const { token } = await api('/music/apple/token');
-    await MusicKit.configure({ developerToken: token, app: { name: 'Kebábkův date picker', build: '1.0.0' } });
-    const userToken = await withTimeout(MusicKit.getInstance().authorize(), 3 * 60_000, 'Přihlášení do Apple Music trvalo moc dlouho. Zkus to znovu.');
-    if (!userToken) throw new Error('Propojení se nedokončilo.');
-    toast('Načítám tvoji knihovnu…', '', 0);
-    const { couple } = await api(`/couples/${v.code}/members/${v.meId}/music/apple`, { method: 'POST', body: { userToken } });
-    if (view !== v) return;
-    v.musicBusy = null;
-    applyCouple(couple);
-    toast('Hudba je propojená.', 'saved', 2200);
-    await loadMusic(true);
-  } catch (err) {
-    if (view !== v) return;
-    v.musicBusy = null;
-    toast(err.message || 'Propojení se nedokončilo.', 'error', 4000);
-    refreshMusic();
-  }
-}
-
-/** MusicKit is Apple's script; it is loaded only when someone connects Apple Music. */
-function loadMusicKit() {
-  if (window.MusicKit) return Promise.resolve(window.MusicKit);
-  return new Promise((resolve, reject) => {
-    document.addEventListener('musickitloaded', () => resolve(window.MusicKit), { once: true });
-    const script = document.createElement('script');
-    script.src = MUSICKIT_URL;
-    script.async = true;
-    script.onerror = () => reject(new Error('Apple Music se nepodařilo načíst.'));
-    document.head.append(script);
-  });
-}
-
-async function disconnectMusic(service) {
-  const v = view;
-  try {
-    const { couple } = await api(`/couples/${v.code}/members/${v.meId}/music/${service}`, { method: 'DELETE' });
-    if (view !== v) return;
-    applyCouple(couple);
-    toast(`${SERVICE_NAMES[service]} odpojeno a písničky smazané.`, 'saved', 2400);
-    await loadMusic(true);
-  } catch (err) {
-    if (view === v) toast(err.message, 'error', 3500);
-  }
-}
-
-function refreshMusic() {
-  const el = document.getElementById('music-body');
-  if (!el) return;
-  el.replaceChildren();
-  append(el, musicBody());
-}
-
-/** After a return from Spotify: say how it went and show the music card. */
-function announceMusicResult() {
-  const result = view.musicResult;
-  view.musicResult = null;
-  if (!result) return;
-  const [text, kind] = MUSIC_RESULTS[result] ?? MUSIC_RESULTS.chyba;
-  toast(text, kind, kind === 'error' ? 6000 : 2500);
-  document.getElementById('music')?.scrollIntoView({ block: 'start' });
 }
 
 // ---------------------------------------------------------------- saving
