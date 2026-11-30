@@ -115,3 +115,27 @@ test('the curfew ends the evening; Friday and Saturday can have their own', () =
   const b = { ...emptySchedule(), days: { [key(2)]: { mode: FREE } }, curfew: { weekday: t(20), weekend: null } };
   assert.equal(dayPlan([{ name: 'B', schedule: b }], day(2), MONDAY).best.to, t(20));
 });
+
+test('"can" times typed for a date mean only then, and that date comes first', () => {
+  // weekday evenings are free anyway; Saturday the 12th only 18:00–21:00
+  const a = schedule({ days: { [key(5)]: { mode: CUSTOM, ranges: [{ from: t(18), to: t(21), kind: FREE, note: 'kino' }] } } });
+  const b = schedule();
+  const people = [{ name: 'Anna', schedule: a }, { name: 'Tomáš', schedule: b }];
+
+  const saturday = dayPlan(people, day(5), MONDAY);
+  assert.deepEqual([saturday.best.status, saturday.best.from, saturday.best.to, saturday.best.chosen], [FREE, t(18), t(21), true]);
+
+  const [first, second] = findBestDays(people, { now: MONDAY, days: 14, limit: 3 });
+  assert.equal(first.date.getDate(), 12, 'the date someone picked beats days that are only free by default');
+  assert.equal(second.chosen, false);
+
+  // a "can" slot under two hours still counts; the partner's "can't" inside it still cuts it
+  a.days[key(5)].ranges = [{ from: t(19), to: t(20, 30), kind: FREE, note: '' }];
+  assert.deepEqual([dayPlan(people, day(5), MONDAY).best.from, dayPlan(people, day(5), MONDAY).best.to], [t(19), t(20, 30)]);
+  b.days[key(5)] = { mode: CUSTOM, ranges: [{ from: t(19, 30), to: t(24), kind: BUSY, note: '' }] };
+  assert.equal(dayPlan(people, day(5), MONDAY).best, null);
+
+  // "Můžu" for the whole date also lifts it above other free days
+  const c = schedule({ days: { [key(3)]: { mode: FREE } } });
+  assert.equal(findBestDays([{ name: 'C', schedule: c }], { now: MONDAY, days: 7, limit: 1 })[0].date.getDate(), 10);
+});

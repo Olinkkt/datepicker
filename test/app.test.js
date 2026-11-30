@@ -58,7 +58,7 @@ test('save and read back a schedule', async () => {
   const schedule = {
     weekly: [{ day: 0, from: 480, to: 900, kind: 'busy', note: '  škola ' }],
     days: {
-      [date]: { mode: 'custom', ranges: [{ from: 1080, to: 1320, kind: 'maybe', note: ' záleží na směně ' }] },
+      [date]: { mode: 'custom', ranges: [{ from: 1080, to: 1320, kind: 'maybe', note: ' záleží na směně ' }, { from: 600, to: 720, kind: 'free' }] },
       '2020-01-01': { mode: 'busy' },
     },
     weeklySet: true,
@@ -70,7 +70,9 @@ test('save and read back a schedule', async () => {
   const saved = (await (await api(`/api/couples/${couple.code}`)).json()).couple.schedules[memberId];
   assert.deepEqual(saved, {
     weekly: [{ day: 0, from: 480, to: 900, kind: 'busy', note: 'škola' }],
-    days: { [date]: { mode: 'custom', ranges: [{ from: 1080, to: 1320, kind: 'maybe', note: 'záleží na směně' }] } }, // 2020 dropped as long past
+    days: {
+      [date]: { mode: 'custom', ranges: [{ from: 1080, to: 1320, kind: 'maybe', note: 'záleží na směně' }, { from: 600, to: 720, kind: 'free', note: '' }] },
+    }, // 2020 dropped as long past
     weeklySet: true,
     curfew: { weekday: 1320, weekend: null }, // 24:00 means no curfew
   });
@@ -91,6 +93,7 @@ test('invalid schedules are rejected', async () => {
     { days: { '2026-13-01': { mode: 'busy' } } },
     { days: { '2026-12-01': { mode: 'later' } } },
     { days: { '2026-12-01': { mode: 'custom' } } },
+    { days: { '2026-12-01': { mode: 'custom', ranges: [{ ...range, kind: 'later' }] } } },
     { days: [] },
     { weeklySet: 'yes' },
     { curfew: { weekday: 0 } },

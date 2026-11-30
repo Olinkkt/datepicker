@@ -11,8 +11,8 @@ const DAY_LONG = ['pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobo
 const ON_DAY = ['v pondělí', 'v úterý', 've středu', 've čtvrtek', 'v pátek', 'v sobotu', 'v neděli'];
 const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
 const MONTHS_SHORT = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
-const MY_KIND = { [BUSY]: 'nemůžu', [MAYBE]: 'záleží' };
-const THEIR_KIND = { [BUSY]: 'nemůže', [MAYBE]: 'záleží' };
+const MY_KIND = { [FREE]: 'můžu', [BUSY]: 'nemůžu', [MAYBE]: 'záleží' };
+const THEIR_KIND = { [FREE]: 'může', [BUSY]: 'nemůže', [MAYBE]: 'záleží' };
 const DAY_MODES = [
   { mode: null, label: 'Jako obvykle' },
   { mode: FREE, label: 'Můžu' },
@@ -480,8 +480,8 @@ function inviteCard() {
 
 let rowSeq = 0;
 
-function newRow(day) {
-  return { uid: ++rowSeq, day, from: '', to: '', kind: BUSY, note: '', error: '' };
+function newRow(day, kind = BUSY) {
+  return { uid: ++rowSeq, day, from: '', to: '', kind, note: '', error: '' };
 }
 
 function rowFromRange(r) {
@@ -514,8 +514,11 @@ function focusRow(uid) {
   app.querySelector(`[data-row="${uid}"] input`)?.focus();
 }
 
-/** One "from – to, can't / depends, note" row. onChange runs on every keystroke; nothing re-renders. */
-function rangeRow(row, { onChange, onRemove }) {
+/**
+ * One "from – to, can't / depends, note" row; a date's own rows (`can`) can also say "I can then".
+ * onChange runs on every keystroke; nothing re-renders.
+ */
+function rangeRow(row, { onChange, onRemove, can = false }) {
   const error = h('p', { class: 'range__error', role: 'alert' }, row.error);
   const showCheck = () => {
     const result = readRange(row.from, row.to);
@@ -547,28 +550,44 @@ function rangeRow(row, { onChange, onRemove }) {
         if (row.from.trim() && row.to.trim()) showCheck();
       },
     });
+  const note = h('input', {
+    class: 'note',
+    value: row.note,
+    maxlength: 140,
+    placeholder: notePlaceholder(row.kind),
+    'aria-label': 'Poznámka',
+    oninput: (e) => { row.note = e.target.value; onChange(); },
+  });
   const wrap = h(
     'div',
     { class: `range${row.error ? ' has-error' : ''}`, dataset: { row: row.uid } },
     h('div', { class: 'range__times' }, time('from', 'Od', '8:00'), h('span', { 'aria-hidden': 'true' }, '–'), time('to', 'Do', '15:00')),
     h(
       'select',
-      { class: 'kind', 'aria-label': 'Co v tu dobu', onchange: (e) => { row.kind = e.target.value; onChange(); } },
+      {
+        class: 'kind',
+        'aria-label': 'Co v tu dobu',
+        onchange: (e) => {
+          row.kind = e.target.value;
+          note.placeholder = notePlaceholder(row.kind);
+          onChange();
+        },
+      },
+      can ? h('option', { value: FREE, selected: row.kind === FREE }, 'Můžu') : null,
       h('option', { value: BUSY, selected: row.kind === BUSY }, 'Nemůžu'),
       h('option', { value: MAYBE, selected: row.kind === MAYBE }, 'Záleží'),
     ),
-    h('input', {
-      class: 'note',
-      value: row.note,
-      maxlength: 140,
-      placeholder: row.kind === MAYBE ? 'Na čem to záleží?' : 'Poznámka, třeba škola',
-      'aria-label': 'Poznámka',
-      oninput: (e) => { row.note = e.target.value; onChange(); },
-    }),
+    note,
     h('button', { type: 'button', class: 'icon-btn remove', 'aria-label': 'Smazat tento čas', onclick: onRemove }, '×'),
     error,
   );
   return wrap;
+}
+
+function notePlaceholder(kind) {
+  if (kind === MAYBE) return 'Na čem to záleží?';
+  if (kind === FREE) return 'Poznámka, třeba kino';
+  return 'Poznámka, třeba škola';
 }
 
 // ---------------------------------------------------------------- the usual week
@@ -1001,6 +1020,7 @@ function dayEditor(date) {
     body.push(
       rows.map((row) =>
         rangeRow(row, {
+          can: true,
           onChange: changed,
           onRemove: () => {
             rows.splice(rows.indexOf(row), 1);
@@ -1013,13 +1033,15 @@ function dayEditor(date) {
         type: 'button',
         class: 'link',
         onclick: () => {
-          const row = newRow();
+          const row = newRow(undefined, FREE); // a time typed for one date is usually when you can
           rows.push(row);
           render();
           focusRow(row.uid);
         },
       }, rows.length ? '+ Další čas' : '+ Přidat čas'),
-      rows.length ? null : h('p', { class: 'muted small' }, 'Bez časů to znamená, že máš celý den volno.'),
+      h('p', { class: 'muted small' }, rows.length
+        ? '„Můžu“ znamená, že ten den můžeš jen v tyhle časy.'
+        : 'Bez časů to znamená, že máš celý den volno.'),
     );
   }
 
@@ -1047,7 +1069,7 @@ function setDayMode(key, mode) {
     let ranges = ownRangesOn(view.schedule, date);
     if (ranges.length === 1 && isWholeDay(ranges[0])) ranges = [{ ...ranges[0], from: DAY_START, to: DAY_END }];
     days[key] = { mode: CUSTOM, ranges: ranges.map((r) => ({ from: r.from, to: r.to, kind: r.kind, note: r.note ?? '' })) };
-    view.dayRows = { key, rows: days[key].ranges.length ? days[key].ranges.map(rowFromRange) : [newRow()] };
+    view.dayRows = { key, rows: days[key].ranges.length ? days[key].ranges.map(rowFromRange) : [newRow(undefined, FREE)] };
   } else {
     days[key] = { mode, ...(before?.note && mode !== FREE ? { note: before.note } : {}) };
   }

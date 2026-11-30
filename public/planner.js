@@ -10,6 +10,8 @@ export const CUSTOM = 'custom';
 export const DAY_START = 8 * 60;
 export const DAY_END = 24 * 60;
 export const MIN_WINDOW = 2 * 60;
+/** A window inside times someone typed as "can" on that date counts from one hour: they asked for it. */
+export const MIN_CHOSEN_WINDOW = 60;
 // A window this long is "enough for a date"; longer ones don't rank higher.
 const ENOUGH = 4 * 60;
 
@@ -152,9 +154,12 @@ export function combine(states) {
 }
 
 function stateIn(ranges, from, to) {
+  // "can" ranges on a date (kind FREE) mean only then: everything outside them is busy
+  const can = ranges.filter((r) => r.kind === FREE);
+  if (can.length && !can.some((r) => r.from <= from && r.to >= to)) return BUSY;
   let state = FREE;
   for (const r of ranges) {
-    if (r.from < to && r.to > from) {
+    if (r.kind !== FREE && r.from < to && r.to > from) {
       if (r.kind === BUSY) return BUSY;
       state = MAYBE;
     }
@@ -200,6 +205,13 @@ function runs(segs, keep) {
 
 const longest = (list) => list.reduce((best, w) => (w.to - w.from > best.to - best.from ? w : best));
 
+/** Whether someone said on this very date that they can: the whole day ("Můžu") or typed "can" times. */
+function chosenBy(person, date) {
+  const entry = dayEntry(person.schedule, date);
+  if (!entry) return false;
+  return entry.mode === FREE || (entry.mode === CUSTOM && (entry.ranges ?? []).some((r) => r.kind === FREE));
+}
+
 function notesIn(ranges, from, to) {
   const notes = ranges.filter((r) => r.kind === MAYBE && r.from < to && r.to > from).map((r) => (r.note ?? '').trim());
   return [...new Set(notes.filter(Boolean))].join(', ');
@@ -207,8 +219,9 @@ function notesIn(ranges, from, to) {
 
 /**
  * The plan for one day and everyone in `people` ([{ name, schedule }]): its best window, or null.
- * The best window is the longest stretch where everyone is surely free (2 hours or more); without one,
- * the longest stretch where nobody is busy but someone's answer is "depends".
+ * The best window is the longest stretch where everyone is surely free (2 hours or more, 1 hour when
+ * someone typed "can" times for the date); without one, the longest stretch where nobody is busy but
+ * someone's answer is "depends". `chosen` says someone marked this very date as one they can.
  */
 export function dayPlan(people, date, now = new Date()) {
   const day = startOfDay(date);
@@ -220,26 +233,30 @@ export function dayPlan(people, date, now = new Date()) {
   }
   if (DAY_END - start < MIN_WINDOW) return { date: day, past: false, best: null };
 
+  const chosen = people.some((p) => chosenBy(p, day));
+  const typedCan = people.some((p) => ownRangesOn(p.schedule, day).some((r) => r.kind === FREE));
+  const minimum = typedCan ? MIN_CHOSEN_WINDOW : MIN_WINDOW;
   const segs = segments(people, day, start, DAY_END);
-  const free = runs(segs, (s) => s.combined === FREE).filter((w) => w.to - w.from >= MIN_WINDOW);
+  const free = runs(segs, (s) => s.combined === FREE).filter((w) => w.to - w.from >= minimum);
   if (free.length) {
     const w = longest(free);
-    return { date: day, past: false, best: { status: FREE, from: w.from, to: w.to, dependsOn: [] } };
+    return { date: day, past: false, best: { status: FREE, from: w.from, to: w.to, dependsOn: [], chosen } };
   }
-  const open = runs(segs, (s) => s.combined !== BUSY).filter((w) => w.to - w.from >= MIN_WINDOW);
+  const open = runs(segs, (s) => s.combined !== BUSY).filter((w) => w.to - w.from >= minimum);
   if (open.length) {
     const w = longest(open);
     const dependsOn = people.flatMap((p, i) =>
       w.segs.some((s) => s.states[i] === MAYBE) ? [{ name: p.name, note: notesIn(rangesOn(p.schedule, day), w.from, w.to) }] : [],
     );
-    return { date: day, past: false, best: { status: MAYBE, from: w.from, to: w.to, dependsOn } };
+    return { date: day, past: false, best: { status: MAYBE, from: w.from, to: w.to, dependsOn, chosen } };
   }
   return { date: day, past: false, best: null };
 }
 
 /**
- * The best days in the next `days` days: days when everyone is surely free first, then longer windows
- * (up to 4 hours), then the sooner day. Each item: { date, status, from, to, dependsOn }.
+ * The best days in the next `days` days: days when everyone is surely free first, then days someone
+ * marked as ones they can, then longer windows (up to 4 hours), then the sooner day.
+ * Each item: { date, status, from, to, dependsOn, chosen }.
  */
 export function findBestDays(people, { now = new Date(), days = 28, limit = 5 } = {}) {
   const today = startOfDay(now);
@@ -249,7 +266,8 @@ export function findBestDays(people, { now = new Date(), days = 28, limit = 5 } 
     if (plan.best) found.push({ date: plan.date, ...plan.best });
   }
   const rank = (d) => (d.status === FREE ? 0 : 1);
+  const chosen = (d) => (d.chosen ? 0 : 1);
   const length = (d) => Math.min(d.to - d.from, ENOUGH);
-  found.sort((a, b) => rank(a) - rank(b) || length(b) - length(a) || a.date - b.date);
+  found.sort((a, b) => rank(a) - rank(b) || chosen(a) - chosen(b) || length(b) - length(a) || a.date - b.date);
   return found.slice(0, limit);
 }

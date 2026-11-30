@@ -17,7 +17,8 @@ The app is in Czech and called **Kebábkův date picker**.
   midnight), amber when it depends, grey when it doesn't work. Hearts mark the three best days, which are also
   listed under the calendar.
 - **Tap a day** to see who can when, and to change just that date: as usual, **Můžu**, **Nemůžu**, **Záleží**
-  (with a note), or your own typed times.
+  (with a note), or your own typed times. A typed time can also be **Můžu**: then that date counts only
+  those times (even under 2 hours), and dates someone picked like that are listed first among the best days.
 
 Schedules saved by the first version (hour slots) are converted automatically when the server starts; the
 original file is kept as `data/db.before-calendar.json`.

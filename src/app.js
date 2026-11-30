@@ -19,6 +19,7 @@ const MAX_DAY_RANGES = 24;
 const DAY_MINUTES = 24 * 60;
 const DATE_KEY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const RANGE_KINDS = new Set(['busy', 'maybe']);
+const DAY_RANGE_KINDS = new Set(['free', 'busy', 'maybe']); // a date's own times can also say "I can then"
 const DAY_MODES = new Set(['free', 'busy', 'maybe', 'custom']);
 
 const CONTENT_TYPES = {
@@ -200,11 +201,11 @@ function cleanNote(value) {
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
 }
 
-/** A time range in minutes after midnight: 0 <= from < to <= 1440. */
-function cleanRange(r) {
+/** A time range in minutes after midnight: 0 <= from < to <= 1440. Only a date's own times can be "free". */
+function cleanRange(r, kinds = RANGE_KINDS) {
   if (
     !isPlainObject(r) || !Number.isInteger(r.from) || !Number.isInteger(r.to) ||
-    r.from < 0 || r.to > DAY_MINUTES || r.from >= r.to || !RANGE_KINDS.has(r.kind)
+    r.from < 0 || r.to > DAY_MINUTES || r.from >= r.to || !kinds.has(r.kind)
   ) throw invalid();
   return { from: r.from, to: r.to, kind: r.kind, note: cleanNote(r.note) };
 }
@@ -232,7 +233,7 @@ function validateSchedule(body) {
     if (note) entry.note = note;
     if (d.mode === 'custom') {
       if (!Array.isArray(d.ranges) || d.ranges.length > MAX_DAY_RANGES) throw invalid();
-      entry.ranges = d.ranges.map(cleanRange);
+      entry.ranges = d.ranges.map((r) => cleanRange(r, DAY_RANGE_KINDS));
     }
     if (key >= cutoff) days[key] = entry; // long-past dates are dropped
   }
