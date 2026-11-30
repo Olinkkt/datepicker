@@ -49,7 +49,7 @@ test('names are required, limited and unique within a couple', async () => {
 
 test('a new member starts with an empty usual week', async () => {
   const { couple, memberId } = await createCouple();
-  assert.deepEqual(couple.schedules[memberId], { weekly: [], days: {}, weeklySet: false });
+  assert.deepEqual(couple.schedules[memberId], { weekly: [], days: {}, weeklySet: false, curfew: { weekday: null, weekend: null } });
 });
 
 test('save and read back a schedule', async () => {
@@ -62,6 +62,7 @@ test('save and read back a schedule', async () => {
       '2020-01-01': { mode: 'busy' },
     },
     weeklySet: true,
+    curfew: { weekday: 1320, weekend: 1440 },
   };
   const res = await api(`/api/couples/${couple.code}/members/${memberId}/schedule`, 'PUT', schedule);
   assert.equal(res.status, 200);
@@ -71,6 +72,7 @@ test('save and read back a schedule', async () => {
     weekly: [{ day: 0, from: 480, to: 900, kind: 'busy', note: 'škola' }],
     days: { [date]: { mode: 'custom', ranges: [{ from: 1080, to: 1320, kind: 'maybe', note: 'záleží na směně' }] } }, // 2020 dropped as long past
     weeklySet: true,
+    curfew: { weekday: 1320, weekend: null }, // 24:00 means no curfew
   });
 });
 
@@ -91,6 +93,10 @@ test('invalid schedules are rejected', async () => {
     { days: { '2026-12-01': { mode: 'custom' } } },
     { days: [] },
     { weeklySet: 'yes' },
+    { curfew: { weekday: 0 } },
+    { curfew: { weekday: 1500 } },
+    { curfew: { weekend: '22:00' } },
+    { curfew: [] },
   ]) {
     assert.equal((await api(url, 'PUT', bad)).status, 400, JSON.stringify(bad));
   }

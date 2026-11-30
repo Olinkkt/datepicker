@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUSY, CUSTOM, FREE, MAYBE, dayPlan, emptySchedule, findBestDays, parseTime, rangesOn, readRange, weekday,
+  BUSY, CUSTOM, FREE, MAYBE, curfewOn, dayPlan, emptySchedule, findBestDays, parseTime, rangesOn, readRange, weekday,
 } from '../public/planner.js';
 
 // Monday 7 December 2026, 07:00 local time
@@ -97,4 +97,21 @@ test('past days and windows under 2 hours are not offered', () => {
   assert.equal(dayPlan([{ name: 'A', schedule: emptySchedule() }], day(-1), MONDAY).past, true);
   const a = schedule({ days: { [key(0)]: { mode: CUSTOM, ranges: [{ from: t(8), to: t(20), kind: BUSY, note: '' }, { from: t(21, 30), to: t(24), kind: BUSY, note: '' }] } } });
   assert.equal(dayPlan([{ name: 'A', schedule: a }], day(0), MONDAY).best, null);
+});
+
+test('the curfew ends the evening; Friday and Saturday can have their own', () => {
+  const a = { ...emptySchedule(), weeklySet: true, curfew: { weekday: t(22), weekend: t(23, 30) } };
+  assert.equal(curfewOn(a, day(0)), t(22)); // Monday
+  assert.equal(curfewOn(a, day(4)), t(23, 30)); // Friday
+  assert.equal(curfewOn(a, day(6)), t(22)); // Sunday
+  const friday = dayPlan([{ name: 'A', schedule: a }], day(4), MONDAY);
+  assert.deepEqual([friday.best.from, friday.best.to], [t(8), t(23, 30)]);
+  assert.deepEqual(rangesOn(a, day(0)).at(-1), { from: t(22), to: t(24), kind: BUSY, note: 'večerka', curfew: true });
+
+  const sameEveryNight = { ...emptySchedule(), curfew: { weekday: t(21), weekend: null } };
+  assert.equal(curfewOn(sameEveryNight, day(5)), t(21), 'an empty weekend curfew means the same as the other nights');
+
+  // even a day marked "free" ends at the curfew
+  const b = { ...emptySchedule(), days: { [key(2)]: { mode: FREE } }, curfew: { weekday: t(20), weekend: null } };
+  assert.equal(dayPlan([{ name: 'B', schedule: b }], day(2), MONDAY).best.to, t(20));
 });

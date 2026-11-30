@@ -1,7 +1,7 @@
 import {
   BUSY, CUSTOM, DAY_END, DAY_START, FREE, MAYBE,
-  addDays, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, parseDateKey, parseTime,
-  rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
+  addDays, curfewOn, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, ownRangesOn, parseDateKey,
+  parseTime, rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
 } from './planner.js';
 
 const app = document.getElementById('app');
@@ -124,6 +124,7 @@ function namesLabel(members) {
 
 /** "nemůžu 8:00 – 15:00 (škola)" from my side, "nemůže …" from someone else's. */
 function rangeText(r, words = MY_KIND) {
+  if (r.curfew) return `večerka ${formatTime(r.from)}`;
   const when = isWholeDay(r) ? 'celý den' : timeRange(r.from, r.to);
   return `${words[r.kind]} ${when}${r.note ? ` (${r.note})` : ''}`;
 }
@@ -578,6 +579,12 @@ function weeklyCard() {
 
 function startWeeklyEdit() {
   view.editWeekly = true;
+  const c = view.schedule.curfew;
+  view.curfewDraft = {
+    weekday: c.weekday === null ? '' : formatTime(c.weekday),
+    weekend: c.weekend === null ? '' : formatTime(c.weekend),
+    error: '',
+  };
   view.weeklyRows = [...view.schedule.weekly].sort((a, b) => a.day - b.day || a.from - b.from).map(rowFromRange);
 }
 
@@ -589,7 +596,8 @@ function weeklyChanged() {
 
 function finishWeekly() {
   view.weeklyRows = view.weeklyRows.filter((row) => row.from.trim() || row.to.trim() || row.note.trim());
-  if (!checkRows(view.weeklyRows)) {
+  const curfewOk = checkCurfew();
+  if (!checkRows(view.weeklyRows) || !curfewOk) {
     render();
     const bad = view.weeklyRows.find((row) => row.error);
     if (bad) focusRow(bad.uid);
@@ -599,6 +607,7 @@ function finishWeekly() {
   view.schedule.weeklySet = true;
   view.editWeekly = false;
   view.weeklyRows = null;
+  view.curfewDraft = null;
   scheduleSave();
   render();
 }
@@ -660,6 +669,7 @@ function weeklyEditor() {
       'Napiš časy, kdy obvykle nemůžeš, třeba školu, práci nebo trénink. Platí to každý týden a jednotlivé dny pak změníš v kalendáři.',
     ),
     h('div', { class: 'wk-days' }, days),
+    curfewEditor(),
     h(
       'div',
       { class: 'actions' },
@@ -687,6 +697,75 @@ function weeklySummary() {
     items.length
       ? h('ul', { class: 'wk-sum' }, items)
       : h('p', { class: 'muted' }, 'Žádné pravidelné časy. Jednotlivé dny můžeš změnit v kalendáři.'),
+    curfewText() ? h('p', { class: 'wk-curfew' }, h('b', null, 'Večerka: '), curfewText()) : null,
+  );
+}
+
+function curfewText() {
+  const { weekday: wd, weekend: we } = view.schedule.curfew;
+  if (wd === null && we === null) return '';
+  // an empty weekend field means the same as the other nights (planner.js curfewOn)
+  if (we === null || we === wd) return `každý den ${formatTime(wd)}`;
+  if (wd === null) return `pá a so ${formatTime(we)}`;
+  return `ne–čt ${formatTime(wd)}, pá a so ${formatTime(we)}`;
+}
+
+/** Read one curfew field: minutes, null when empty (or 24:00), or NaN when it cannot be used. */
+function readCurfew(text) {
+  const minutes = parseTime(text);
+  if (minutes === null || minutes === 0 || minutes === DAY_END) return null;
+  if (Number.isNaN(minutes) || minutes <= DAY_START) return NaN;
+  return minutes;
+}
+
+function checkCurfew() {
+  const d = view.curfewDraft;
+  if (!d) return true;
+  const bad = [d.weekday, d.weekend].some((text) => Number.isNaN(readCurfew(text)));
+  d.error = bad ? 'Napiš čas po 8:00, třeba 22:00. Prázdné pole znamená bez večerky.' : '';
+  return !bad;
+}
+
+function curfewEditor() {
+  const d = view.curfewDraft;
+  const error = h('p', { class: 'range__error', role: 'alert' }, d.error);
+  const field = (key, label, placeholder) =>
+    h(
+      'label',
+      { class: 'curfew__field' },
+      h('span', null, label),
+      h('input', {
+        class: 'time',
+        value: d[key],
+        placeholder,
+        inputmode: 'decimal',
+        autocomplete: 'off',
+        maxlength: 5,
+        oninput: (e) => {
+          d[key] = e.target.value;
+          const minutes = readCurfew(d[key]);
+          if (!Number.isNaN(minutes)) {
+            view.schedule.curfew[key] = minutes;
+            scheduleSave();
+            refreshCalendar();
+          }
+          if (d.error) { checkCurfew(); error.textContent = d.error; }
+        },
+        onblur: (e) => {
+          const minutes = readCurfew(d[key]);
+          if (Number.isFinite(minutes)) e.target.value = d[key] = formatTime(minutes);
+          checkCurfew();
+          error.textContent = d.error;
+        },
+      }),
+    );
+  return h(
+    'div',
+    { class: 'curfew' },
+    h('h3', null, 'Večerka'),
+    h('p', { class: 'muted' }, 'Do kolika musíš být doma? Po večerce tě kalendář nepočítá. Když to neřešíš, nech pole prázdná.'),
+    h('div', { class: 'curfew__row' }, field('weekday', 'Neděle až čtvrtek', 'např. 22:00'), field('weekend', 'Pátek a sobota', 'stejně')),
+    error,
   );
 }
 
@@ -697,10 +776,12 @@ function calendarCard() {
     'section',
     { class: 'card calendar', id: 'calendar', 'aria-labelledby': 'calendar-h' },
     h('div', { class: 'card-head' }, h('h2', { id: 'calendar-h' }, 'Kalendář'), periodNav()),
-    legend(),
-    h('div', { id: 'cal-grid' }, calendarGrid()),
-    h('div', { id: 'best-days', class: 'best-days' }, bestDays()),
-    dayPanel(),
+    h(
+      'div',
+      { class: 'cal-layout' },
+      h('div', { class: 'cal-main' }, legend(), h('div', { id: 'cal-grid' }, calendarGrid())),
+      h('div', { class: 'cal-side' }, dayPanel(), h('div', { id: 'best-days', class: 'best-days' }, bestDays())),
+    ),
   );
 }
 
@@ -958,7 +1039,7 @@ function setDayMode(key, mode) {
   } else if (mode === CUSTOM) {
     // start from what applies today, so only the difference needs typing
     const date = parseDateKey(key);
-    let ranges = rangesOn(view.schedule, date);
+    let ranges = ownRangesOn(view.schedule, date);
     if (ranges.length === 1 && isWholeDay(ranges[0])) ranges = [{ ...ranges[0], from: DAY_START, to: DAY_END }];
     days[key] = { mode: CUSTOM, ranges: ranges.map((r) => ({ from: r.from, to: r.to, kind: r.kind, note: r.note ?? '' })) };
     view.dayRows = { key, rows: days[key].ranges.length ? days[key].ranges.map(rowFromRange) : [newRow()] };

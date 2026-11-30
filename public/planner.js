@@ -91,7 +91,18 @@ export function readRange(fromText, toText) {
  *   weeklySet  true once the person has filled in (or skipped) the usual week
  */
 export function emptySchedule() {
-  return { weekly: [], days: {}, weeklySet: false };
+  return { weekly: [], days: {}, weeklySet: false, curfew: { weekday: null, weekend: null } };
+}
+
+/** Friday and Saturday nights use the weekend curfew; every other night the weekday one. */
+export const WEEKEND_NIGHTS = [4, 5];
+
+/** The time someone has to be home by on a date (minutes), or null. */
+export function curfewOn(schedule, date) {
+  const c = schedule?.curfew;
+  if (!c) return null;
+  const value = WEEKEND_NIGHTS.includes(weekday(date)) ? c.weekend ?? c.weekday : c.weekday;
+  return Number.isInteger(value) && value > 0 && value < DAY_END ? value : null;
 }
 
 export function normalizeSchedule(schedule) {
@@ -103,7 +114,8 @@ export function normalizeSchedule(schedule) {
       days[key] = { ...entry, ...(Array.isArray(entry.ranges) ? { ranges: entry.ranges.map((r) => ({ ...r })) } : {}) };
     }
   }
-  return { weekly, days, weeklySet: Boolean(schedule?.weeklySet) };
+  const curfew = { weekday: schedule?.curfew?.weekday ?? null, weekend: schedule?.curfew?.weekend ?? null };
+  return { weekly, days, weeklySet: Boolean(schedule?.weeklySet), curfew };
 }
 
 const byStart = (a, b) => a.from - b.from || a.to - b.to;
@@ -116,13 +128,21 @@ export function dayEntry(schedule, date) {
   return schedule?.days?.[dateKey(date)] ?? null;
 }
 
-/** The ranges that apply on a date: the date's own entry when it has one, else the usual week. */
-export function rangesOn(schedule, date) {
+/** The ranges someone set for a date: the date's own entry when it has one, else the usual week. */
+export function ownRangesOn(schedule, date) {
   const entry = dayEntry(schedule, date);
   if (!entry) return weeklyRanges(schedule, weekday(date));
   if (entry.mode === FREE) return [];
   if (entry.mode === BUSY || entry.mode === MAYBE) return [{ from: 0, to: DAY_END, kind: entry.mode, note: entry.note ?? '' }];
   return [...(entry.ranges ?? [])].sort(byStart);
+}
+
+/** Everything that applies on a date: the own ranges plus the curfew (busy from it until midnight). */
+export function rangesOn(schedule, date) {
+  const ranges = ownRangesOn(schedule, date);
+  const curfew = curfewOn(schedule, date);
+  if (curfew === null) return ranges;
+  return [...ranges, { from: curfew, to: DAY_END, kind: BUSY, note: 'večerka', curfew: true }].sort(byStart);
 }
 
 export function combine(states) {

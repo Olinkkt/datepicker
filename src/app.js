@@ -188,7 +188,7 @@ function addMember(couple, rawName) {
   }
   const member = { id: randomUUID(), name, joinedAt: new Date().toISOString() };
   couple.members.push(member);
-  couple.schedules[member.id] = { weekly: [], days: {}, weeklySet: false };
+  couple.schedules[member.id] = { weekly: [], days: {}, weeklySet: false, curfew: { weekday: null, weekend: null } };
   return member;
 }
 
@@ -236,7 +236,15 @@ function validateSchedule(body) {
     }
     if (key >= cutoff) days[key] = entry; // long-past dates are dropped
   }
-  return { weekly, days, weeklySet: body.weeklySet === true };
+  const curfewIn = body.curfew ?? {};
+  if (!isPlainObject(curfewIn)) throw invalid();
+  const curfewTime = (v) => {
+    if (v === undefined || v === null) return null;
+    if (!Number.isInteger(v) || v <= 0 || v > DAY_MINUTES) throw invalid();
+    return v === DAY_MINUTES ? null : v;
+  };
+  const curfew = { weekday: curfewTime(curfewIn.weekday), weekend: curfewTime(curfewIn.weekend) };
+  return { weekly, days, weeklySet: body.weeklySet === true, curfew };
 }
 
 function isPlainObject(v) {
