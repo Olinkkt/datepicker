@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { createApp, createStore } from '../src/app.js';
 
 const PASSWORD = 'test-heslo-123'; // a made-up one; the real password lives only in .env
@@ -17,23 +18,38 @@ after(() => server.close());
 
 const request = async (path, { method = 'GET', body, headers = {} } = {}) => {
   const res = await fetch(base + path, { method, redirect: 'manual', headers, body });
-  return { status: res.status, text: await res.text(), cookie: res.headers.get('set-cookie'), location: res.headers.get('location') };
+  return { status: res.status, text: await res.text(), cookie: res.headers.get('set-cookie'), location: res.headers.get('location'), csp: res.headers.get('content-security-policy') };
 };
 const login = (password, headers = {}) =>
   request('/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...headers }, body: JSON.stringify({ password }) });
 
-test('without the password only the login page and what it needs are served', async () => {
-  for (const path of ['/', '/index.html', '/anything']) {
+test('without the password nothing but the one login page goes out', async () => {
+  const login = await request('/');
+  assert.equal(login.status, 200);
+  assert.match(login.text, /id="login"/);
+  // every address, files included, answers with exactly that page: no app code, styles, icons or data
+  for (const path of ['/index.html', '/app.js', '/planner.js', '/ideas.js', '/styles.css', '/favicon.svg', '/login.js', '/login.html', '/login-page.html', '/anything']) {
     const page = await request(path);
-    assert.equal(page.status, 200, path);
-    assert.match(page.text, /id="login"/, path);
-    assert.doesNotMatch(page.text, /app\.js/, path);
+    assert.equal(page.text, login.text, path);
   }
-  assert.match((await request('/app.js')).text, /id="login"/, 'the app code is not handed out, only the login page');
-  assert.equal((await request('/api/couples', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"name":"Anna"}' })).status, 401);
-  assert.equal((await request('/api/couples/ABCD2345')).status, 401);
-  for (const path of ['/styles.css', '/login.js', '/favicon.svg']) assert.equal((await request(path)).status, 200, path);
-  assert.deepEqual(JSON.parse((await request('/api/auth')).text), { protected: true, signedIn: false });
+  for (const [path, method] of [['/api/couples', 'POST'], ['/api/couples/ABCD2345', 'GET'], ['/api/auth', 'GET'], ['/api/couples/ABCD2345/calendar.ics', 'GET']]) {
+    const res = await request(path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{"name":"Anna"}' : undefined });
+    assert.equal(res.status, 401, path);
+    assert.deepEqual(Object.keys(JSON.parse(res.text)), ['error'], path);
+  }
+});
+
+test('the login page loads nothing else: inline style and script, allowed by their exact hashes', async () => {
+  const page = await request('/');
+  // no other file, font or site: the only addresses in it are the inline icon and the form's own /login
+  const refs = [...page.text.matchAll(/(?:src|href|action)="([^"]*)"/g)].map((m) => m[1]);
+  assert.ok(refs.every((ref) => ref === '/login' || ref.startsWith('data:')), refs.join(' '));
+  assert.doesNotMatch(page.text, /fonts\.googleapis|<link rel="stylesheet"|<script [^>]*src=/);
+  const hash = (tag) => `'sha256-${createHash('sha256').update(page.text.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1]).digest('base64')}'`;
+  assert.match(page.csp, /^default-src 'none'/);
+  assert.ok(page.csp.includes(`style-src ${hash('style')}`));
+  assert.ok(page.csp.includes(`script-src ${hash('script')}`));
+  assert.doesNotMatch(page.csp, /unsafe-inline|'self'; script|https:/);
 });
 
 test('the right password opens everything; the cookie is not the password', async () => {
@@ -52,7 +68,8 @@ test('the right password opens everything; the cookie is not the password', asyn
   assert.match(page.text, /app\.js/);
   const created = await request('/api/couples', { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: '{"name":"Anna"}' });
   assert.equal(created.status, 201);
-  assert.deepEqual(JSON.parse((await request('/api/auth', { headers: { Cookie: cookie } })).text), { protected: true, signedIn: true });
+  assert.deepEqual(JSON.parse((await request('/api/auth', { headers: { Cookie: cookie } })).text), { protected: true });
+  assert.equal((await request('/styles.css', { headers: { Cookie: cookie } })).status, 200, 'after the password, the app files come');
 
   assert.match((await request('/', { headers: { Cookie: 'kdp_session=forged' } })).text, /id="login"/);
   const out = await request('/logout', { method: 'POST', headers: { Cookie: cookie } });

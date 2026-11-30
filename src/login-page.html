@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Kebábkův date picker</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 1 24 24'%3E%3Cpath fill='%23c8375a' d='M12 21s-8.5-5.3-8.5-11.4A4.9 4.9 0 0 1 12 6.6a4.9 4.9 0 0 1 8.5 3c0 6.1-8.5 11.4-8.5 11.4z'/%3E%3C/svg%3E" />
+    <style>
+      /* Everything this page needs is in this one response: nothing else is loaded before the password. */
+      :root {
+        color-scheme: light;
+        --bg: #faf6f3;
+        --surface: #ffffff;
+        --ink: #2b2024;
+        --muted: #5a4a50;
+        --line: #eadfe2;
+        --accent: #c8375a;
+        --accent-ink: #ffffff;
+        --error: #b3261e;
+        --shadow: 0 1px 2px rgb(60 20 35 / 6%), 0 4px 16px rgb(60 20 35 / 6%);
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --bg: #1b1517;
+          --surface: #251d20;
+          --ink: #f5ecef;
+          --muted: #b8a6ad;
+          --line: #3a2e33;
+          --accent: #ec6f8d;
+          --accent-ink: #2a0f17;
+          --error: #ff8a80;
+          --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 25%);
+        }
+      }
+      *, *::before, *::after { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        padding: max(1rem, env(safe-area-inset-top)) 1rem 3rem;
+        background: var(--bg);
+        color: var(--ink);
+        font: 400 1rem/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      form {
+        display: grid;
+        gap: 0.75rem;
+        width: 100%;
+        max-width: 24rem;
+        margin: max(2rem, 12vh) auto 0;
+        padding: 1.5rem 1.25rem;
+        border: 1px solid var(--line);
+        border-radius: 24px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        animation: rise-in 280ms var(--ease-out) both;
+      }
+      @keyframes rise-in { from { opacity: 0; transform: translateY(8px); } }
+      svg { justify-self: center; width: 48px; height: 48px; fill: var(--accent); }
+      h1 { margin: 0; font-size: 1.75rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; text-align: center; }
+      p { margin: 0; }
+      .muted { color: var(--muted); text-align: center; }
+      label { font-weight: 500; }
+      input {
+        width: 100%;
+        min-height: 44px;
+        padding: 0.625rem 0.75rem;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--bg);
+        color: var(--ink);
+        font: inherit;
+        font-size: 16px;
+      }
+      input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      button {
+        min-height: 44px;
+        padding: 0.5rem 1.125rem;
+        border: 1px solid var(--accent);
+        border-radius: 999px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+        transition: transform 120ms var(--ease-out), filter 150ms ease;
+      }
+      button:active:not(:disabled) { transform: scale(0.97); }
+      button:disabled { opacity: 0.6; cursor: progress; }
+      @media (hover: hover) and (pointer: fine) { button:not(:disabled):hover { filter: brightness(1.06); } }
+      .error { min-height: 1.5em; color: var(--error); font-size: 0.9375rem; }
+      @media (prefers-reduced-motion: reduce) {
+        form { animation: fade-in 200ms ease both; }
+        @keyframes fade-in { from { opacity: 0; } }
+        button:active:not(:disabled) { transform: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <form id="login" method="post" action="/login">
+      <svg viewBox="0 1 24 24" aria-hidden="true"><path d="M12 21s-8.5-5.3-8.5-11.4A4.9 4.9 0 0 1 12 6.6a4.9 4.9 0 0 1 8.5 3c0 6.1-8.5 11.4-8.5 11.4z" /></svg>
+      <h1>Kebábkův date picker</h1>
+      <p class="muted">Tahle stránka je jen pro nás. Zadej heslo.</p>
+      <label for="password">Heslo</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />
+      <button type="submit">Vstoupit →</button>
+      <p class="error" id="login-error" role="alert"></p>
+    </form>
+    <script>
+      // On success the page reloads at the same address, so an invite link (and its #/p/CODE) opens straight away.
+      (() => {
+        const form = document.getElementById('login');
+        const error = document.getElementById('login-error');
+        const button = form.querySelector('button');
+        form.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          button.disabled = true;
+          error.textContent = '';
+          try {
+            const res = await fetch('/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ password: form.password.value }),
+            });
+            if (res.ok) {
+              location.reload();
+              return;
+            }
+            const data = await res.json().catch(() => ({}));
+            error.textContent = data.error || 'Něco se pokazilo. Zkus to prosím znovu.';
+            form.password.select();
+            if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              form.animate(
+                [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(0)' }],
+                { duration: 280, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+              );
+            }
+          } catch {
+            error.textContent = 'Server neodpovídá. Zkus to prosím znovu.';
+          } finally {
+            button.disabled = false;
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

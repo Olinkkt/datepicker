@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -138,8 +139,41 @@ const SESSION_COOKIE = 'kdp_session';
 const SESSION_DAYS = 180;
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const LOGIN_MAX_FAILS = 10;
-// what anyone may load: the login page and what it needs
-const PUBLIC_FILES = new Set(['/login.html', '/login.js', '/styles.css', '/favicon.svg']);
+
+/**
+ * The login page is the only thing anyone gets without the password, and it is one self-contained response:
+ * its style and script are inline, allowed by their exact hashes, with no fonts, files or other sites.
+ * It lives in src/, so it is never served as a file.
+ */
+const LOGIN_PAGE = (() => {
+  const html = readFileSync(new URL('./login-page.html', import.meta.url), 'utf8');
+  const hash = (tag) => {
+    const body = html.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))[1];
+    return `'sha256-${createHash('sha256').update(body).digest('base64')}'`;
+  };
+  const csp = [
+    "default-src 'none'",
+    `style-src ${hash('style')}`,
+    `script-src ${hash('script')}`,
+    'img-src data:',
+    "connect-src 'self'",
+    "form-action 'self'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+  return { html, csp };
+})();
+
+function sendLoginPage(req, res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': LOGIN_PAGE.csp,
+  });
+  res.end(req.method === 'HEAD' ? undefined : LOGIN_PAGE.html);
+}
 
 /**
  * Everything behind one shared password. A correct password sets a cookie holding a signature derived from
@@ -194,16 +228,16 @@ function createGate(password) {
       redirect(res, '/', { 'Set-Cookie': cookie(req, '', 0) });
       return true;
     }
-    if (pathname === '/api/auth' && req.method === 'GET') {
-      sendJson(res, 200, { protected: true, signedIn: signedIn(req) });
+    if (signedIn(req)) {
+      if (pathname !== '/api/auth' || req.method !== 'GET') return false;
+      sendJson(res, 200, { protected: true });
       return true;
     }
-    if (signedIn(req)) return false;
+    // not signed in: nothing of the app goes out. Data requests get a bare 401, any other address the login page
+    // (the same page whatever was asked for, so nothing tells which files exist; the link and its #/p/CODE stay)
     const reading = req.method === 'GET' || req.method === 'HEAD';
-    if (reading && PUBLIC_FILES.has(pathname)) return false;
     if (pathname.startsWith('/api/') || !reading) throw new HttpError(401, 'Nejdřív zadej heslo.');
-    // any page: the login form at the same address, so the link (and its #/p/CODE) still works afterwards
-    await serveStatic(req, res, '/login.html', 200, 'no-store'); // a normal page, never cached
+    sendLoginPage(req, res);
     return true;
   };
 }

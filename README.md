@@ -73,7 +73,9 @@ Settings, via environment variables:
 
 The whole app sits behind one shared password. Copy `.env.example` to `.env` (git-ignored, never commit it) and
 set `APP_PASSWORD`; the server reads `.env` on start and warns when no password is set. Without the password
-every address shows a login page instead, and the API answers 401. After logging in, the browser keeps a cookie
+every address shows a login page instead, and the API answers 401. Nothing else goes out before the password:
+the login page is one self-contained response (its style and script inline, allowed by their exact hashes; no
+stylesheet, script file, icon or web font is loaded), kept in `src/login-page.html` so it is never served as a file. After logging in, the browser keeps a cookie
 for 180 days (it holds a signature derived from the password, not the password); changing the password logs
 everyone out. Ten wrong tries from one address lock it out for 15 minutes. Use it over `https` when the app is
 reachable from the internet, so the password and cookie are not sent in the clear.

@@ -314,6 +314,11 @@ label {
   max-width: 30rem;
   color: var(--muted);
   font-size: 1.125rem;
+  text-wrap: balance; /* two even lines centered under the title, not one long line and a leftover */
+}
+
+.hero h1 {
+  text-wrap: balance;
 }
 
 .two-up {
