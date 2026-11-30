@@ -47,7 +47,7 @@
 <script src="assets/backgrounds/backgrounds.js"></script>
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/iris-opens/moment.js">
+<link rel="modulepreload" href="assets/moments/letters-assemble/moment.js">
 <link rel="stylesheet" href="landing.css">
 </head>
 <body>
@@ -55,9 +55,12 @@
      deal: hero centred, nav nav-mega, close close-type, footer footer-columns, rhythm dark-band, buttons arrow,
            mark ring, ground sage, effect gradient-mesh (the hero window), palette: the app's own (brand: rose
            #c8375a on warm white #faf6f3, from its heart logo), type instrument (Instrument Sans + DM Mono)
-     moments: iris-opens on #zalezi (the dark band: the one new idea, "depends", opens in its own ground)
+     moments: letters-assemble on #stavy (the three states of an hour, the idea the whole app rests on);
+              iris-opens was dealt first and dealt again: its ring is sized with width and height, so the
+              scroll counted as layout shift (perf FAIL)
      plan: hero (the shared view in one window) 1 · #planovac app-frame (the week you paint) 1 ·
-           #zalezi split-text-left on the dark band 1 · #postup steps 1 · #otazky faq 1 · footer.closing 1 -->
+           #stavy statement 1 · #zalezi split-text-left on the dark band 1 · #postup steps 1 (2 on a
+           tablet and a phone) · #otazky faq 1 · footer.closing 1 -->
 
 <header class="nav">
   <div class="wrap nav__bar">
@@ -187,7 +190,14 @@
     </div>
   </section>
 
-  <section class="section ground-inverse" id="zalezi" data-moment="iris-opens" data-moment-opts='{"from": "base"}' aria-labelledby="zalezi-h">
+  <section class="section statement" id="stavy" data-moment="letters-assemble" aria-labelledby="stavy-h">
+    <div class="wrap">
+      <h2 class="mo-la__type" id="stavy-h">3 stavy pro každou hodinu</h2>
+      <p class="mo-la__sub">Nemůžu, Záleží, nebo Můžu. Každou hodinu označíš jedním z nich a nejlepší dny pak aplikace najde sama.</p>
+    </div>
+  </section>
+
+  <section class="section ground-inverse" id="zalezi" aria-labelledby="zalezi-h">
     <div class="wrap">
       <div class="grid grid--top">
         <div class="span-5 stack-5">
@@ -202,7 +212,7 @@
         <div class="frame frame--split span-6 start-7">
           <div class="stage stage--fade-br">
             <div class="at-corner to-edge" style="--ax: 56px; --ay: 56px">
-              <div class="ui kr-card">
+              <div class="ui kr-card" role="img" aria-label="Poznámka u hodin Záleží: čtvrtek 10. 12. záleží na směně. Protějšek ji vidí u společného termínu toho dne.">
                 <p class="kr-card__label">Na čem to záleží?</p>
                 <div class="kr-note-row"><span class="kr-note-row__day"><i class="m"></i>Čt 10. 12.</span><span class="kr-input">záleží na směně</span></div>
                 <div class="kr-note-row"><span class="kr-note-row__day"><i class="m"></i>Ne 13. 12.</span><span class="kr-input kr-input--ph">Např. kdy skončím v práci</span></div>
@@ -229,7 +239,7 @@
           <p>Stačí tvoje jméno. Protějšek dostane odkaz nebo osmimístný kód.</p>
           <div class="panel">
             <div class="stage"><div class="at-rise fit" style="--fit-max: 300px; --ay: 40px">
-              <div class="ui kr-card kr-card--sm">
+              <div class="ui kr-card kr-card--sm" role="img" aria-label="Pozvánka do páru: odkaz s tlačítkem Kopírovat a osmimístný kód páru">
                 <p class="kr-card__label">Pozvi svůj protějšek</p>
                 <span class="kr-input">…/app.html#/p/K7QX2MPA</span><span class="kr-btn">Kopírovat</span>
                 <p class="kr-small">Kód páru: <b>K7QX2MPA</b></p>
@@ -243,7 +253,7 @@
           <p>Každý vyplní svůj týden na svém telefonu. Ukládá se to samo.</p>
           <div class="panel">
             <div class="stage"><div class="at-rise fit" style="--fit-max: 300px; --ay: 40px">
-              <div class="ui kr-card kr-card--sm">
+              <div class="ui kr-card kr-card--sm" role="img" aria-label="Týden po hodinách s vybarvenými hodinami Nemůžu a Záleží, uloženo">
                 <div class="kr-grid kr-grid--tiny">
                   <span></span><span>St</span><span>Čt</span><span>Pá</span><span>So</span>
                   <span>17</span><i class="b"></i><i></i><i class="b"></i><i></i>
@@ -262,7 +272,7 @@
           <p>Seznam ukáže nejlepší dny na 4 týdny dopředu, i s časem od do.</p>
           <div class="panel">
             <div class="stage"><div class="at-rise fit" style="--fit-max: 300px; --ay: 40px">
-              <div class="ui kr-card kr-card--sm">
+              <div class="ui kr-card kr-card--sm" role="img" aria-label="Nejlepší termíny: pátek 11. 12. od 18:00 a sobota 12. 12. od 10:00, kdy můžete oba">
                 <div class="kr-day kr-day--free"><span class="kr-day__d"><b>Pátek</b> 11. 12.</span><span class="kr-day__t">18:00 – půlnoc</span><span class="kr-tag kr-tag--free">Oba můžete</span></div>
                 <div class="kr-day kr-day--free"><span class="kr-day__d"><b>Sobota</b> 12. 12.</span><span class="kr-day__t">10:00 – půlnoc</span><span class="kr-tag kr-tag--free">Oba můžete</span></div>
               </div>
