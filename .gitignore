@@ -84,3 +84,6 @@ desktop.ini
 *.db
 *.dump
 *.sql.gz
+
+# --- App data (names and schedules of real people) ---
+data/

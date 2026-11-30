@@ -1,0 +1,15 @@
+{
+  "name": "datepicker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kdy na rande? Najděte den, kdy můžete oba.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  }
+}
