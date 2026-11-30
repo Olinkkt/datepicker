@@ -52,6 +52,15 @@ Settings, via environment variables:
 
 `data/` is git-ignored because it holds people's names and schedules.
 
+### Password
+
+The whole app sits behind one shared password. Copy `.env.example` to `.env` (git-ignored, never commit it) and
+set `APP_PASSWORD`; the server reads `.env` on start and warns when no password is set. Without the password
+every address shows a login page instead, and the API answers 401. After logging in, the browser keeps a cookie
+for 180 days (it holds a signature derived from the password, not the password); changing the password logs
+everyone out. Ten wrong tries from one address lock it out for 15 minutes. Use it over `https` when the app is
+reachable from the internet, so the password and cookie are not sent in the clear.
+
 ## How it's built
 
 - `server.js` starts the server; `src/app.js` is the JSON API, static file serving, input validation and the

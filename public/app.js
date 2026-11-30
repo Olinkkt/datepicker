@@ -96,6 +96,11 @@ async function api(path, { method = 'GET', body } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    // signed out (the password changed or the cookie ran out): the login page takes over
+    location.reload();
+    return new Promise(() => {});
+  }
   if (!res.ok) {
     const err = new Error(data.error || 'Něco se pokazilo. Zkus to prosím znovu.');
     err.status = res.status;
@@ -246,6 +251,7 @@ function renderLanding() {
     joinError,
   );
 
+  const logoutLink = h('p', { class: 'landing-foot' });
   mount(
     h(
       'header',
@@ -269,8 +275,31 @@ function renderLanding() {
       h('li', null, h('span', null, h('strong', null, 'Napiš'), ', kdy obvykle nemůžeš.')),
       h('li', null, h('span', null, h('strong', null, 'V kalendáři'), ' uvidíte dny, kdy můžete oba.')),
     ),
+    logoutLink,
   );
   enterOnce();
+  showLogout(logoutLink);
+}
+
+/** "Odhlásit se", only when the app is behind a password. */
+async function showLogout(holder) {
+  try {
+    const res = await fetch('api/auth');
+    const auth = await res.json();
+    if (!auth.protected || !holder.isConnected) return;
+    holder.append(
+      h('button', {
+        type: 'button',
+        class: 'link muted-link',
+        onclick: async () => {
+          await fetch('logout', { method: 'POST' }).catch(() => {});
+          location.reload();
+        },
+      }, 'Odhlásit se'),
+    );
+  } catch {
+    /* no button then */
+  }
 }
 
 // ---------------------------------------------------------------- couple page

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Kebábkův date picker</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#faf6f3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1b1517" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/login.js"></script>
+  </head>
+  <body>
+    <main class="app">
+      <form class="card stack login" id="login" method="post" action="/login">
+        <svg class="hero-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8.5-5.3-8.5-11.4A4.9 4.9 0 0 1 12 6.6a4.9 4.9 0 0 1 8.5 3c0 6.1-8.5 11.4-8.5 11.4z" /></svg>
+        <h1>Kebábkův date picker</h1>
+        <p class="muted">Tahle stránka je jen pro nás. Zadej heslo.</p>
+        <label for="password">Heslo</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />
+        <button class="btn primary go" type="submit">Vstoupit</button>
+        <p class="error" id="login-error" role="alert"></p>
+      </form>
+    </main>
+  </body>
+</html>

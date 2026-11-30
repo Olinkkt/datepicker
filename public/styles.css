@@ -1709,3 +1709,34 @@ p.note {
     transform: none;
   }
 }
+
+/* ------------------------------------------------------------ login */
+
+.login {
+  width: 100%;
+  max-width: 24rem;
+  margin: max(2rem, 12vh) auto 0;
+  animation: rise-in 280ms var(--ease-out) both;
+}
+
+.login .hero-heart {
+  justify-self: center;
+}
+
+.login h1 {
+  text-align: center;
+}
+
+.login .muted {
+  text-align: center;
+}
+
+.landing-foot {
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login {
+    animation: fade-in 200ms ease both;
+  }
+}

@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
 import {
@@ -109,10 +109,13 @@ export async function createStore(file) {
   };
 }
 
-export function createApp(store) {
+/** `password`: when set, everything but the login page needs it (see the gate below). */
+export function createApp(store, { password = null } = {}) {
+  const gate = createGate(password);
   return async function handle(req, res) {
     try {
       const url = new URL(req.url, 'http://localhost');
+      if (await gate(req, res, url)) return; // answered: the login page, a login, or a refusal
       if (url.pathname.startsWith('/api/')) {
         await handleApi(req, res, url, store);
       } else if (req.method === 'GET' || req.method === 'HEAD') {
@@ -126,6 +129,105 @@ export function createApp(store) {
       sendJson(res, status, { error: status === 500 ? 'Něco se pokazilo. Zkus to prosím znovu.' : err.message });
     }
   };
+}
+
+// ---------------------------------------------------------------- password gate
+
+const SESSION_COOKIE = 'kdp_session';
+const SESSION_DAYS = 180;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_FAILS = 10;
+// what anyone may load: the login page and what it needs
+const PUBLIC_FILES = new Set(['/login.html', '/login.js', '/styles.css', '/favicon.svg']);
+
+/**
+ * Everything behind one shared password. A correct password sets a cookie holding a signature derived from
+ * the password (never the password itself), so it survives restarts, and changing the password logs everyone out.
+ * Returns a handler that answers the request itself (true) or lets it through (false).
+ */
+function createGate(password) {
+  if (!password) {
+    return async (req, res, url) => {
+      if (url.pathname !== '/api/auth') return false;
+      sendJson(res, 200, { protected: false });
+      return true;
+    };
+  }
+  const session = createHmac('sha256', password).update('kebabkuv-date-picker:session:v1').digest('base64url');
+  const digest = (value) => createHash('sha256').update(String(value)).digest();
+  const fails = new Map(); // ip -> { count, since }
+
+  const signedIn = (req) => {
+    const value = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    return Boolean(value) && timingSafeEqual(digest(value), digest(session));
+  };
+  const cookie = (req, value, maxAge) => {
+    const https = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+    return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${https ? '; Secure' : ''}`;
+  };
+
+  return async (req, res, url) => {
+    const { pathname } = url;
+    if (pathname === '/login' && req.method === 'POST') {
+      const ip = req.socket.remoteAddress ?? '';
+      const record = fails.get(ip);
+      if (record && Date.now() - record.since > LOGIN_WINDOW_MS) fails.delete(ip);
+      if ((fails.get(ip)?.count ?? 0) >= LOGIN_MAX_FAILS) throw new HttpError(429, 'Moc pokusů. Zkus to znovu za čtvrt hodiny.');
+      const { password: given } = await readForm(req);
+      const wantsJson = (req.headers.accept ?? '').includes('application/json');
+      if (typeof given !== 'string' || !timingSafeEqual(digest(given), digest(password))) {
+        const now = fails.get(ip) ?? { count: 0, since: Date.now() };
+        now.count += 1;
+        fails.set(ip, now);
+        if (wantsJson) throw new HttpError(401, 'Špatné heslo.');
+        redirect(res, '/');
+        return true;
+      }
+      fails.delete(ip);
+      const headers = { 'Set-Cookie': cookie(req, session, SESSION_DAYS * 86_400) };
+      if (wantsJson) sendJson(res, 200, { ok: true }, headers);
+      else redirect(res, '/', headers);
+      return true;
+    }
+    if (pathname === '/logout' && req.method === 'POST') {
+      redirect(res, '/', { 'Set-Cookie': cookie(req, '', 0) });
+      return true;
+    }
+    if (pathname === '/api/auth' && req.method === 'GET') {
+      sendJson(res, 200, { protected: true, signedIn: signedIn(req) });
+      return true;
+    }
+    if (signedIn(req)) return false;
+    const reading = req.method === 'GET' || req.method === 'HEAD';
+    if (reading && PUBLIC_FILES.has(pathname)) return false;
+    if (pathname.startsWith('/api/') || !reading) throw new HttpError(401, 'Nejdřív zadej heslo.');
+    // any page: the login form at the same address, so the link (and its #/p/CODE) still works afterwards
+    await serveStatic(req, res, '/login.html', 200, 'no-store'); // a normal page, never cached
+    return true;
+  };
+}
+
+function parseCookies(header = '') {
+  const out = {};
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return out;
+}
+
+/** A small form or JSON body. */
+async function readForm(req) {
+  const raw = await readBody(req);
+  if ((req.headers['content-type'] ?? '').includes('application/json')) {
+    try {
+      const body = JSON.parse(raw || '{}');
+      return isPlainObject(body) ? body : {};
+    } catch {
+      throw new HttpError(400, 'Neplatná data.');
+    }
+  }
+  return Object.fromEntries(new URLSearchParams(raw));
 }
 
 async function handleApi(req, res, url, store) {
@@ -378,7 +480,7 @@ function isPlainObject(v) {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-async function readJson(req) {
+async function readBody(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -386,8 +488,13 @@ async function readJson(req) {
     if (size > MAX_BODY_BYTES) throw new HttpError(413, 'Požadavek je moc velký.');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJson(req) {
+  const raw = await readBody(req);
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    const body = JSON.parse(raw || '{}');
     if (!isPlainObject(body)) throw new Error('not an object');
     return body;
   } catch {
@@ -395,12 +502,17 @@ async function readJson(req) {
   }
 }
 
-function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+function sendJson(res, status, body, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS, ...headers });
   res.end(JSON.stringify(body));
 }
 
-async function serveStatic(req, res, pathname) {
+function redirect(res, location, headers = {}) {
+  res.writeHead(303, { Location: location, 'Cache-Control': 'no-store', ...SECURITY_HEADERS, ...headers });
+  res.end();
+}
+
+async function serveStatic(req, res, pathname, status = 200, cache = 'no-cache') {
   let rel;
   try {
     rel = decodeURIComponent(pathname);
@@ -419,9 +531,9 @@ async function serveStatic(req, res, pathname) {
   } catch {
     throw new HttpError(404, 'Nenalezeno.');
   }
-  res.writeHead(200, {
+  res.writeHead(status, {
     'Content-Type': CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': cache,
     ...SECURITY_HEADERS,
   });
   res.end(req.method === 'HEAD' ? undefined : body);
