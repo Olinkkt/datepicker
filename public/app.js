@@ -71,6 +71,24 @@ function mount(...nodes) {
   append(app, nodes);
 }
 
+let enterTimer = null;
+
+/** Read a one-shot flag on the view (an animation that should play once) and clear it. */
+function takeFlag(name) {
+  const on = Boolean(view?.[name]);
+  if (view) view[name] = false;
+  return on;
+}
+
+/** The first draw of a page: the cards rise in one after another (later redraws stay still). */
+function enterOnce() {
+  app.classList.remove('is-entering');
+  void app.offsetWidth; // restart the animation if a page follows another quickly
+  app.classList.add('is-entering');
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => app.classList.remove('is-entering'), 800);
+}
+
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`api${path}`, {
     method,
@@ -252,6 +270,7 @@ function renderLanding() {
       h('li', null, h('span', null, h('strong', null, 'V kalendáři'), ' uvidíte dny, kdy můžete oba.')),
     ),
   );
+  enterOnce();
 }
 
 // ---------------------------------------------------------------- couple page
@@ -303,6 +322,7 @@ async function loadCouple(v) {
     if (view !== v) return;
     applyCouple(couple);
     render();
+    enterOnce();
     v.pollTimer = setInterval(() => poll(v), POLL_MS);
   } catch (err) {
     if (view !== v) return;
@@ -387,6 +407,7 @@ function chooseMe(memberId) {
   view.weeklyRows = null;
   view.dayRows = null;
   render();
+  enterOnce();
 }
 
 // ---------------------------------------------------------------- who are you?
@@ -654,6 +675,7 @@ function weeklyCard() {
 function openWeekly() {
   startWeeklyEdit();
   view.weeklyOpen = true;
+  view.weeklyOpening = true;
   render();
 }
 
@@ -748,7 +770,7 @@ function weeklyEditor() {
 
   return h(
     'div',
-    { class: 'wk-body', id: 'weekly-body' },
+    { class: `wk-body${takeFlag('weeklyOpening') ? ' is-opening' : ''}`, id: 'weekly-body' },
     h(
       'p',
       { class: 'muted' },
@@ -948,6 +970,7 @@ function calendarGrid() {
 }
 
 function selectDay(key) {
+  view.dayFresh = view.selected !== key;
   view.selected = key;
   view.dayPlanning = null;
   view.dayRows = null;
@@ -994,7 +1017,7 @@ function dayPanel() {
   const date = parseDateKey(view.selected);
   return h(
     'div',
-    { class: 'day', id: 'day' },
+    { class: `day${takeFlag('dayFresh') ? ' is-fresh' : ''}`, id: 'day' },
     h('h3', null, dayTitle(date), h('span', { class: 'chip' }, relativeDay(date))),
     h('div', { id: 'day-summary', class: 'day__summary' }, daySummary()),
     dayEditor(date),
@@ -1533,12 +1556,20 @@ function promptCards() {
     .map(proposalCard);
 }
 
+/** True the first time a proposal is drawn, so only a proposal that just arrived slides in. */
+function isNewProposal(id) {
+  view.seenProposals ??= new Set();
+  if (view.seenProposals.has(id)) return false;
+  view.seenProposals.add(id);
+  return true;
+}
+
 function proposalCard(plan) {
   const date = parseDateKey(plan.date);
   const titleId = `proposal-${plan.id}`;
   return h(
     'section',
-    { class: 'card proposal', 'aria-labelledby': titleId },
+    { class: `card proposal${isNewProposal(plan.id) ? ' is-new' : ''}`, 'aria-labelledby': titleId },
     h('p', { class: 'proposal__from' }, heart(), `${nameOf(plan.by)} navrhuje rande`),
     h('h2', { id: titleId }, plan.text),
     h('p', { class: 'proposal__when' }, planWhen(plan), h('span', { class: 'chip' }, relativeDay(date))),
