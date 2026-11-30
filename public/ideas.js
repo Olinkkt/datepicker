@@ -45,10 +45,20 @@ export function deckFor(couple, memberId) {
 }
 
 /** Ideas everyone in the couple wants (only with two people). */
+// ---------------------------------------------------------------- majority: more than half decides
+// A couple (2) needs both, a group of 5 needs 3, a double date (4) needs 3.
+
+export const needed = (count) => Math.floor(count / 2) + 1;
+
+/** Ideas more than half of the members want (with at least two members). */
 export function matchesOf(couple) {
-  if (couple.members.length < 2) return [];
-  return allIdeas(couple).filter((i) => couple.members.every((m) => voteOf(couple, m.id, i.id) === YES));
+  const n = couple.members.length;
+  if (n < 2) return [];
+  return allIdeas(couple).filter((i) => couple.members.filter((m) => voteOf(couple, m.id, i.id) === YES).length >= needed(n));
 }
+
+/** Who wants an idea, by name. */
+export const wantedBy = (couple, ideaId) => couple.members.filter((m) => voteOf(couple, m.id, ideaId) === YES);
 
 /** Tidy a typed idea; returns '' when nothing usable is left. */
 export function cleanIdea(text) {
@@ -64,6 +74,28 @@ export const PROPOSED = 'proposed';
 export const ACCEPTED = 'accepted';
 export const DECLINED = 'declined';
 export const MAX_PLANS = 100;
+
+/** Each member's answer to a plan; the one who proposed it counts as a yes. */
+export function answersOf(plan) {
+  return { ...(plan.answers ?? {}), [plan.by]: ACCEPTED };
+}
+
+/**
+ * A plan is agreed once more than half of the members said yes, and off once that can no longer happen.
+ * Only members still in the couple count.
+ */
+export function planStatusFor(plan, members) {
+  const answers = answersOf(plan);
+  const n = members.length;
+  const yes = members.filter((m) => answers[m.id] === ACCEPTED).length;
+  const no = members.filter((m) => answers[m.id] === DECLINED).length;
+  if (yes >= needed(n)) return ACCEPTED;
+  if (n - no < needed(n)) return DECLINED;
+  return PROPOSED;
+}
+
+/** Members who have not answered a plan yet. */
+export const waitingOn = (plan, members) => members.filter((m) => !answersOf(plan)[m.id]);
 
 /** A couple's plans in date order (then time; no time comes first). */
 export function plansOf(couple) {
