@@ -23,6 +23,11 @@ The app is in Czech and called **Kebábkův date picker**.
   right (or ♥, or the right arrow key) for **Chci**, left for **Nechci**. Your partner's ideas come first, then
   16 starter ideas. An idea you add counts as your yes. When you both want the same idea it moves to **Shody**
   and the app says so. The last swipe can be undone, and ideas you turned down can be gone through again.
+- **Put a match on the calendar**: "Do kalendáře" on a match (or "Naplánovat sem nápad ze shod" on a day)
+  proposes it for a date, with an optional time; the best days are offered. The partner gets a prompt at the top
+  of the page saying whether the calendar shows you both free then, and answers **Jdu do toho**, **Jiný den**
+  (a counter-proposal) or **Ne**. The one waiting is told the answer. Agreed dates get a filled dot in the
+  calendar, proposals a ring, and both are listed under **Naplánovaná rande**.
 - Saving happens on its own; a small message at the bottom says when changes are saved or a save failed.
 
 Schedules saved by the first version (hour slots) are converted automatically when the server starts; the

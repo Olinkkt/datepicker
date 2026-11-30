@@ -3,7 +3,9 @@ import {
   addDays, curfewOn, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, ownRangesOn, parseDateKey,
   parseTime, rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
 } from './planner.js';
-import { MAX_IDEA, NO, YES, allIdeas, deckFor, matchesOf, voteOf } from './ideas.js';
+import {
+  ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, deckFor, matchesOf, plansOf, plansOn, voteOf,
+} from './ideas.js';
 
 const app = document.getElementById('app');
 
@@ -270,6 +272,11 @@ function openCouple(code) {
     lastSwipe: null, // the idea id the undo button takes back
     deckTop: null, // the card on top of the deck stays there even when new ideas arrive
     knownMatches: null, // matches already seen, to announce new ones
+    planStatus: null, // plan id -> status as last seen, to announce proposals and answers
+    counter: null, // the proposal being answered with another date
+    planning: null, // the match whose "put it on the calendar" form is open
+    dayPlanning: null, // the date whose "plan a match here" form is open
+    confirmRemove: null, // the plan whose remove button asks once more
     dirty: false,
     saving: false,
     saveAgain: false,
@@ -329,6 +336,7 @@ async function poll(v) {
     } else if (v.meId) {
       refreshCalendar(); // the partner's changes; leaves every field as it is
       refreshIdeas();
+      refreshPlans();
     }
   } catch {
     /* try again on the next tick */
@@ -458,7 +466,15 @@ function topbar() {
 function renderCouple() {
   // a date that has passed since the page was opened is not shown as the chosen day
   if (parseDateKey(view.selected) < startOfDay(new Date())) view.selected = dateKey(new Date());
-  mount(topbar(), partner() ? null : inviteCard(), weeklyCard(), calendarCard(), ideasCard());
+  announcePlanChanges(); // the first time only notes what is there
+  mount(
+    topbar(),
+    h('div', { id: 'prompts', class: 'prompts' }, promptCards()),
+    partner() ? null : inviteCard(),
+    weeklyCard(),
+    calendarCard(),
+    ideasCard(),
+  );
 }
 
 function inviteCard() {
@@ -828,7 +844,13 @@ function calendarCard() {
       'div',
       { class: 'cal-layout' },
       h('div', { class: 'cal-main' }, legend(), h('div', { id: 'cal-grid' }, calendarGrid())),
-      h('div', { class: 'cal-side' }, dayPanel(), h('div', { id: 'best-days', class: 'best-days' }, bestDays())),
+      h(
+        'div',
+        { class: 'cal-side' },
+        dayPanel(),
+        h('div', { id: 'plans', class: 'plans' }, plansList()),
+        h('div', { id: 'best-days', class: 'best-days' }, bestDays()),
+      ),
     ),
   );
 }
@@ -876,6 +898,7 @@ function legend() {
     h('li', null, h('span', { class: 'swatch maybe' }), 'Záleží'),
     h('li', null, h('span', { class: 'swatch busy' }), 'Nevyjde'),
     h('li', null, heart('legend-heart'), 'Nejlepší dny'),
+    h('li', null, h('span', { class: 'cal-plan is-set legend-plan' }), 'Rande'),
   );
 }
 
@@ -900,6 +923,8 @@ function calendarGrid() {
     const classes = ['cal-day'];
     if (key === dateKey(now)) classes.push('is-today');
     if (dayEntry(view.schedule, date)) classes.push('is-edited');
+    const plans = plansOn(view.couple, key);
+    const planLabel = plans.map((p) => `, rande: ${p.text} (${p.status === ACCEPTED ? 'domluveno' : 'návrh'})`).join('');
     cells.push(
       h(
         'button',
@@ -909,12 +934,13 @@ function calendarGrid() {
           dataset: { status },
           disabled: plan.past,
           'aria-pressed': String(view.selected === key),
-          'aria-label': `${dayTitle(date)}: ${statusText(plan)}${best.has(key) ? ', jeden z nejlepších dnů' : ''}${dayEntry(view.schedule, date) ? ', upravený den' : ''}`,
+          'aria-label': `${dayTitle(date)}: ${statusText(plan)}${best.has(key) ? ', jeden z nejlepších dnů' : ''}${dayEntry(view.schedule, date) ? ', upravený den' : ''}${planLabel}`,
           onclick: () => selectDay(key),
         },
         i === 0 || date.getDate() === 1 ? h('span', { class: 'cal-mon', 'aria-hidden': 'true' }, MONTHS_SHORT[date.getMonth()]) : null,
         h('span', { class: 'cal-num' }, date.getDate()),
         best.has(key) ? heart('cal-heart') : null,
+        plans.length ? h('span', { class: `cal-plan${plans.some((p) => p.status === ACCEPTED) ? ' is-set' : ''}`, 'aria-hidden': 'true' }) : null,
       ),
     );
   }
@@ -923,6 +949,7 @@ function calendarGrid() {
 
 function selectDay(key) {
   view.selected = key;
+  view.dayPlanning = null;
   view.dayRows = null;
   const date = parseDateKey(key);
   const end = addDays(view.start, 7 * WEEKS);
@@ -971,6 +998,7 @@ function dayPanel() {
     h('h3', null, dayTitle(date), h('span', { class: 'chip' }, relativeDay(date))),
     h('div', { id: 'day-summary', class: 'day__summary' }, daySummary()),
     dayEditor(date),
+    dayPlanner(date),
   );
 }
 
@@ -978,7 +1006,7 @@ function daySummary() {
   const date = parseDateKey(view.selected);
   const everyone = people();
   const plan = dayPlan(everyone, date);
-  const out = [];
+  const out = [dayPlansSummary(view.selected)];
   if (!plan.best) {
     out.push(h('p', { class: 'result busy' }, together() ? 'Tenhle den to nevyjde: nemáte spolu volné ani 2 hodiny v kuse.' : 'Tenhle den nemáš volné ani 2 hodiny v kuse.'));
   } else if (plan.best.status === FREE) {
@@ -1379,7 +1407,36 @@ function ideaLists() {
       h(
         'ul',
         { class: 'idea-list matches' },
-        matches.map((i) => h('li', { class: fresh.has(i.id) ? 'is-new' : null }, heart('match-heart'), h('span', { class: 'idea-list__text' }, i.text))),
+        matches.map((i) => {
+          const plan = activePlanFor(view.couple, i.id, todayKey());
+          const when = plan && parseDateKey(plan.date);
+          const item = h(
+            'li',
+            { class: fresh.has(i.id) ? 'is-new' : null },
+            heart('match-heart'),
+            h('span', { class: 'idea-list__text' }, i.text),
+            plan
+              ? h('button', {
+                  type: 'button',
+                  class: `plan-chip ${plan.status}`,
+                  'aria-label': `${plan.status === ACCEPTED ? 'Domluveno' : 'Navrženo'}: ${planWhenInline(plan)}`,
+                  onclick: () => selectDay(plan.date),
+                }, `${DAY_SHORT[weekday(when)]} ${fmtDate(when)}`)
+              : h('button', {
+                  type: 'button',
+                  class: 'btn plan-btn',
+                  'aria-expanded': String(view.planning === i.id),
+                  onclick: () => {
+                    view.planning = view.planning === i.id ? null : i.id;
+                    refreshIdeas(true);
+                    focusIn('#idea-lists .plan-form');
+                  },
+                }, 'Do kalendáře'),
+          );
+          if (view.planning !== i.id) return item;
+          const form = planForm({ idea: i, onCancel: () => { view.planning = null; refreshIdeas(true); } });
+          return [item, h('li', { class: 'plan-form-item' }, form)];
+        }),
       ),
     );
   }
@@ -1428,7 +1485,9 @@ function refreshIdeas(force = false) {
   const count = document.getElementById('deck-count');
   if (count) count.textContent = deckCountText();
   const lists = document.getElementById('idea-lists');
-  if (lists) {
+  // an open "Do kalendáře" form is not redrawn under the fingers
+  const listsBusy = lists && (view.planning || (lists.contains(document.activeElement) && document.activeElement.matches('input, select')));
+  if (lists && (force || !listsBusy)) {
     lists.replaceChildren();
     append(lists, ideaLists());
   }
@@ -1439,6 +1498,338 @@ function refreshIdeas(force = false) {
   if (!force && shown === drawn && Boolean(view.lastSwipe) === Boolean(deckEl.querySelector('.undo'))) return;
   deckEl.replaceChildren();
   append(deckEl, deckView());
+}
+
+// ---------------------------------------------------------------- plans: matched ideas on the calendar
+
+const todayKey = () => dateKey(new Date());
+const nameOf = (id) => view.couple.members.find((m) => m.id === id)?.name ?? 'Někdo';
+const planWhen = (plan) => `${dayTitle(parseDateKey(plan.date))}${plan.time == null ? '' : ` v ${formatTime(plan.time)}`}`;
+/** The same inside a sentence: "…, středa 2. 12. v 17:00". */
+const planWhenInline = (plan) => planWhen(plan).toLocaleLowerCase('cs');
+
+/** Upcoming plans worth listing: not past, and a declined one only for whoever proposed it. */
+function upcomingPlans() {
+  const today = todayKey();
+  return plansOf(view.couple).filter((p) => p.date >= today && (p.status !== DECLINED || p.by === view.meId));
+}
+
+/** What the calendar says about a proposed date, for whoever is asked. */
+function calendarFit(plan) {
+  const { best } = dayPlan(people(), parseDateKey(plan.date));
+  if (!best) return 'Podle kalendáře to ten den nevychází.';
+  const range = timeRange(best.from, best.to);
+  if (plan.time != null && (plan.time < best.from || plan.time >= best.to)) return `Podle kalendáře máte ten den volno ${range}, ne v ${formatTime(plan.time)}.`;
+  if (best.status === FREE) return `Podle kalendáře tehdy oba můžete (${range}).`;
+  return `Podle kalendáře záleží na: ${best.dependsOn.map((d) => d.name).join(', ')} (${range}).`;
+}
+
+// ---- the prompt for the one a date was proposed to
+
+function promptCards() {
+  const today = todayKey();
+  return plansOf(view.couple)
+    .filter((p) => p.status === PROPOSED && p.by !== view.meId && p.date >= today)
+    .map(proposalCard);
+}
+
+function proposalCard(plan) {
+  const date = parseDateKey(plan.date);
+  const titleId = `proposal-${plan.id}`;
+  return h(
+    'section',
+    { class: 'card proposal', 'aria-labelledby': titleId },
+    h('p', { class: 'proposal__from' }, heart(), `${nameOf(plan.by)} navrhuje rande`),
+    h('h2', { id: titleId }, plan.text),
+    h('p', { class: 'proposal__when' }, planWhen(plan), h('span', { class: 'chip' }, relativeDay(date))),
+    h('p', { class: 'muted small' }, calendarFit(plan)),
+    view.counter === plan.id
+      ? planForm({
+          idea: { id: plan.ideaId, text: plan.text },
+          replaces: plan.id,
+          heading: 'Kdy by se ti to hodilo?',
+          onCancel: () => { view.counter = null; refreshPlans(true); },
+        })
+      : h(
+          'div',
+          { class: 'proposal__actions' },
+          h('button', { type: 'button', class: 'btn primary', onclick: () => answerPlan(plan, ACCEPTED) }, 'Jdu do toho'),
+          h('button', { type: 'button', class: 'btn', onclick: () => { view.counter = plan.id; refreshPlans(true); focusIn('#prompts .plan-form'); } }, 'Jiný den'),
+          h('button', { type: 'button', class: 'link', onclick: () => answerPlan(plan, DECLINED) }, 'Ne, díky'),
+        ),
+  );
+}
+
+function focusIn(selector) {
+  document.querySelector(`${selector} input, ${selector} select, ${selector} button`)?.focus();
+}
+
+async function answerPlan(plan, answer) {
+  const v = view;
+  try {
+    const { couple } = await api(`/couples/${v.code}/plans/${encodeURIComponent(plan.id)}`, { method: 'PUT', body: { memberId: v.meId, answer } });
+    if (view !== v) return;
+    applyCouple(couple);
+    refreshAll();
+    if (answer === ACCEPTED) toast(`Domluveno: ${plan.text}, ${planWhenInline(plan)}`, 'match', 3500);
+    else toast(`${nameOf(plan.by)} uvidí, že ten den ne.`, 'saved', 2500);
+  } catch (err) {
+    if (view !== v) return;
+    toast(err.message, 'error', 3500);
+    refreshAll();
+  }
+}
+
+// ---- proposing a date: from a match (pick the day) or from a day (pick the match)
+
+/**
+ * The form that proposes a matched idea for a date. Give `idea` to choose the day, or `date` to choose
+ * the idea; `replaces` answers the partner's proposal with this one instead.
+ */
+function planForm({ idea = null, date = null, replaces, heading, onCancel }) {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const uid = ++rowSeq;
+
+  let ideaSelect = null;
+  if (!idea) {
+    ideaSelect = h(
+      'select',
+      { id: `plan-idea-${uid}`, 'aria-label': 'Který nápad' },
+      matchesOf(view.couple).map((i) => h('option', { value: i.id }, i.text)),
+    );
+  }
+
+  const time = h('input', {
+    id: `plan-time-${uid}`,
+    class: 'time',
+    inputmode: 'decimal',
+    autocomplete: 'off',
+    maxlength: 5,
+    placeholder: '18:00',
+    onblur: () => {
+      const m = parseTime(time.value);
+      if (Number.isFinite(m) && m < DAY_END) time.value = formatTime(m);
+    },
+  });
+
+  let dateInput = null;
+  let quick = null;
+  if (!date) {
+    dateInput = h('input', { id: `plan-date-${uid}`, type: 'date', min: todayKey(), required: true });
+    const best = findBestDays(people(), { days: PLAN_DAYS, limit: 3 });
+    const chips = best.map((d) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'pick',
+          'aria-pressed': 'false',
+          onclick: (e) => {
+            dateInput.value = dateKey(d.date);
+            if (!time.value) time.value = formatTime(d.from);
+            for (const b of quick.querySelectorAll('.pick')) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+          },
+        },
+        h('strong', null, `${DAY_SHORT[weekday(d.date)]} ${fmtDate(d.date)}`),
+        ` ${timeRange(d.from, d.to)}`,
+      ),
+    );
+    quick = chips.length ? h('div', { class: 'picks', role: 'group', 'aria-label': 'Nejlepší dny' }, chips) : null;
+    dateInput.addEventListener('input', () => {
+      for (const b of quick?.querySelectorAll('.pick') ?? []) b.setAttribute('aria-pressed', 'false');
+    });
+  }
+
+  const form = h(
+    'form',
+    {
+      class: 'plan-form',
+      onsubmit: (e) => {
+        e.preventDefault();
+        submitting(form, error, async () => {
+          const key = date ?? dateInput.value;
+          if (!key) throw new Error('Vyber den.');
+          let minutes = null;
+          if (time.value.trim()) {
+            minutes = parseTime(time.value);
+            if (!Number.isFinite(minutes) || minutes >= DAY_END) throw new Error('Napiš čas třeba jako 18:00, nebo ho nech prázdný.');
+          }
+          const ideaId = idea?.id ?? ideaSelect.value;
+          const body = { memberId: view.meId, ideaId, date: key, time: minutes, ...(replaces ? { replaces } : {}) };
+          const { couple } = await api(`/couples/${view.code}/plans`, { method: 'POST', body });
+          applyCouple(couple);
+          view.counter = null;
+          view.planning = null;
+          const fromDay = view.dayPlanning !== null;
+          view.dayPlanning = null;
+          if (fromDay) render(); // the day panel closes its form
+          else refreshAll(true);
+          toast(`Návrh poslán. ${partner()?.name ?? 'Protějšek'} ho uvidí a odpoví.`, 'saved', 2800);
+        });
+      },
+    },
+    heading ? h('p', { class: 'label' }, heading) : null,
+    ideaSelect ? h('label', { for: ideaSelect.id }, 'Který nápad') : null,
+    ideaSelect,
+    quick ? h('p', { class: 'muted small' }, 'Nejlepší dny podle kalendáře:') : null,
+    quick,
+    h(
+      'div',
+      { class: 'plan-form__row' },
+      dateInput ? h('label', { class: 'field' }, h('span', null, 'Den'), dateInput) : null,
+      h('label', { class: 'field plan-form__time' }, h('span', null, 'Čas (nepovinné)'), time),
+    ),
+    h(
+      'div',
+      { class: 'plan-form__actions' },
+      h('button', { type: 'submit', class: 'btn primary' }, replaces ? 'Navrhnout tenhle den' : 'Poslat návrh'),
+      onCancel ? h('button', { type: 'button', class: 'link', onclick: onCancel }, 'Zrušit') : null,
+    ),
+    error,
+  );
+  return form;
+}
+
+// ---- the list beside the calendar
+
+function plansList() {
+  const list = upcomingPlans();
+  if (!list.length) return [];
+  return [
+    h('h3', null, 'Naplánovaná rande'),
+    h('ul', { class: 'plans-list' }, list.map(planItem)),
+  ];
+}
+
+function planStatus(plan) {
+  if (plan.status === ACCEPTED) return h('span', { class: 'badge free' }, 'Domluveno');
+  if (plan.status === DECLINED) return h('span', { class: 'badge busy' }, `${nameOf(otherThan(plan.by))} ten den nemůže`);
+  if (plan.by === view.meId) return h('span', { class: 'badge maybe' }, `Čeká na: ${partner()?.name ?? 'protějšek'}`);
+  return h('span', { class: 'badge maybe' }, 'Čeká na tebe');
+}
+
+const otherThan = (memberId) => view.couple.members.find((m) => m.id !== memberId)?.id;
+
+function planItem(plan) {
+  const confirming = view.confirmRemove === plan.id;
+  return h(
+    'li',
+    { class: `plan plan--${plan.status}` },
+    h(
+      'button',
+      { type: 'button', class: 'plan__open', onclick: () => selectDay(plan.date) },
+      h('span', { class: 'plan__text' }, plan.text),
+      h('span', { class: 'plan__when' }, planWhen(plan)),
+    ),
+    planStatus(plan),
+    confirming
+      ? h(
+          'span',
+          { class: 'plan__confirm' },
+          h('button', { type: 'button', class: 'link', onclick: () => removePlan(plan) }, plan.status === ACCEPTED ? 'Zrušit rande' : 'Smazat'),
+          h('button', { type: 'button', class: 'link muted-link', onclick: () => { view.confirmRemove = null; refreshPlans(); } }, 'Nechat'),
+        )
+      : h('button', {
+          type: 'button',
+          class: 'icon-btn remove',
+          'aria-label': `Odebrat z kalendáře: ${plan.text}`,
+          onclick: () => { view.confirmRemove = plan.id; refreshPlans(); },
+        }, '×'),
+  );
+}
+
+async function removePlan(plan) {
+  const v = view;
+  v.confirmRemove = null;
+  try {
+    const { couple } = await api(`/couples/${v.code}/plans/${encodeURIComponent(plan.id)}`, { method: 'DELETE', body: { memberId: v.meId } });
+    if (view !== v) return;
+    applyCouple(couple);
+    refreshAll(true);
+    toast(plan.status === ACCEPTED ? 'Rande zrušeno.' : 'Odebráno z kalendáře.', 'saved', 2200);
+  } catch (err) {
+    if (view === v) toast(err.message, 'error', 3500);
+  }
+}
+
+// ---- the chosen day: its plans and "plan a match here"
+
+function dayPlansSummary(key) {
+  const list = plansOn(view.couple, key);
+  if (!list.length) return null;
+  return h(
+    'ul',
+    { class: 'day-plans' },
+    list.map((p) =>
+      h(
+        'li',
+        null,
+        heart('match-heart'),
+        h('span', null, h('strong', null, p.text), p.time == null ? '' : ` v ${formatTime(p.time)}`),
+        p.status === ACCEPTED ? h('span', { class: 'badge free' }, 'Domluveno') : h('span', { class: 'badge maybe' }, p.by === view.meId ? 'Návrh, čeká' : 'Návrh pro tebe'),
+      ),
+    ),
+  );
+}
+
+function dayPlanner(date) {
+  const key = dateKey(date);
+  if (key < todayKey() || !matchesOf(view.couple).length) return null;
+  if (view.dayPlanning !== key) {
+    return h('button', { type: 'button', class: 'link day__plan-link', onclick: () => { view.dayPlanning = key; render(); focusIn('#day .plan-form'); } }, '+ Naplánovat sem nápad ze shod');
+  }
+  return h(
+    'div',
+    { class: 'day__plan' },
+    planForm({ date: key, heading: 'Naplánovat sem nápad ze shod', onCancel: () => { view.dayPlanning = null; render(); } }),
+  );
+}
+
+// ---- keeping it fresh
+
+/** Redraw the prompts and the plans list; tell about proposals and answers that just arrived. */
+function refreshPlans(force = false) {
+  announcePlanChanges();
+  const prompts = document.getElementById('prompts');
+  const busy = prompts?.contains(document.activeElement) && document.activeElement.matches('input, select');
+  const counterGone = view.counter && !plansOf(view.couple).some((p) => p.id === view.counter && p.status === PROPOSED);
+  if (counterGone) view.counter = null;
+  if (prompts && (force || (!busy && !view.counter))) {
+    prompts.replaceChildren();
+    append(prompts, promptCards());
+  }
+  const list = document.getElementById('plans');
+  if (list) {
+    list.replaceChildren();
+    append(list, plansList());
+  }
+}
+
+function refreshAll(force = false) {
+  refreshPlans(force);
+  refreshCalendar();
+  refreshIdeas(force);
+}
+
+function announcePlanChanges() {
+  const now = new Map(plansOf(view.couple).map((p) => [p.id, p.status]));
+  const before = view.planStatus;
+  view.planStatus = now;
+  if (!before) return;
+  // one message: a new proposal (also the other date in a counter-proposal) beats an answer
+  let message = null;
+  for (const plan of plansOf(view.couple)) {
+    const was = before.get(plan.id);
+    if (was === plan.status) continue;
+    if (!was && plan.status === PROPOSED && plan.by !== view.meId) {
+      message = [`${nameOf(plan.by)} navrhuje rande: ${plan.text}, ${planWhenInline(plan)}`, 'match', 2];
+    } else if (was === PROPOSED && plan.by === view.meId && plan.status === ACCEPTED && (message?.[2] ?? 0) < 1) {
+      message = [`${nameOf(otherThan(plan.by))} souhlasí: ${plan.text}, ${planWhenInline(plan)}`, 'match', 1];
+    } else if (was === PROPOSED && plan.by === view.meId && plan.status === DECLINED && !message) {
+      message = [`${nameOf(otherThan(plan.by))} ten den nemůže: ${plan.text}`, '', 0];
+    }
+  }
+  if (message) toast(message[0], message[1], 5000);
 }
 
 // ---------------------------------------------------------------- saving
