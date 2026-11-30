@@ -9,7 +9,8 @@ The app is in Czech and called **Kebábkův date picker**.
 - **Create a couple** and send the link (or the 8-character code) to the other person.
 - **Your usual week**: the first time you open the couple page, a card asks when you usually can't. Type times
   per weekday ("8:00 – 15:00", "8", "1430" and "16.30" all work), choose **Nemůžu** (can't) or **Záleží**
-  (depends) and add a note if you like. It repeats every week; "Upravit" changes it later.
+  (depends) and add a note if you like. It repeats every week. Afterwards the card folds into one line
+  ("Po, Út, St · večerka 22:00"); tap it to change the week.
 - **Večerka** (curfew): when you have to be home, one time for Sunday to Thursday nights and optionally another
   for Friday and Saturday. Nothing after it counts as free time.
 - **One calendar** for the next six weeks: green when you can both make it (2 hours or more between 8:00 and

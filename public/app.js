@@ -245,7 +245,7 @@ function openCouple(code) {
     schedule: null,
     start: startOfWeek(today), // the Monday the calendar starts on
     selected: dateKey(today),
-    editWeekly: false, // the weekly card is open for editing (it is also open until the usual week is set)
+    weeklyOpen: null, // the usual-week dropdown; null = open only until the week is first set
     weeklyRows: null, // rows being typed in the weekly card
     dayRows: null, // { key, rows } being typed for one date's own times
     dirty: false,
@@ -350,7 +350,7 @@ function chooseMe(memberId) {
   storage.set(`me:${view.code}`, memberId);
   view.schedule = normalizeSchedule(view.couple.schedules[memberId]);
   view.dirty = false;
-  view.editWeekly = false;
+  view.weeklyOpen = null;
   view.weeklyRows = null;
   view.dayRows = null;
   render();
@@ -573,12 +573,40 @@ function rangeRow(row, { onChange, onRemove }) {
 
 // ---------------------------------------------------------------- the usual week
 
+/** The usual week as a dropdown: one line when closed, the typed times when open. */
 function weeklyCard() {
-  return view.editWeekly || !view.schedule.weeklySet ? weeklyEditor() : weeklySummary();
+  const first = !view.schedule.weeklySet;
+  const open = view.weeklyOpen ?? first;
+  if (open && !view.weeklyRows) startWeeklyEdit();
+  return h(
+    'section',
+    { class: `card weekly${open ? ' is-open' : ''}`, id: 'weekly' },
+    h(
+      'button',
+      { type: 'button', class: 'wk-toggle', 'aria-expanded': String(open), 'aria-controls': 'weekly-body', onclick: () => (open ? finishWeekly() : openWeekly()) },
+      h('span', { class: 'wk-toggle__title' }, first ? 'Jaký máš běžný týden?' : 'Tvůj běžný týden'),
+      h('span', { class: 'wk-toggle__sum' }, open ? '' : weeklyShort()),
+      h('span', { class: 'wk-toggle__chev', 'aria-hidden': 'true' }, '▾'),
+    ),
+    open ? weeklyEditor() : null,
+  );
+}
+
+function openWeekly() {
+  startWeeklyEdit();
+  view.weeklyOpen = true;
+  render();
+}
+
+/** "Po, Út, St · večerka 22:00" */
+function weeklyShort() {
+  const days = DAY_SHORT.filter((_, wd) => weeklyRanges(view.schedule, wd).length);
+  const parts = [days.length ? days.join(', ') : 'žádné pravidelné časy'];
+  if (curfewText()) parts.push(`večerka ${curfewText()}`);
+  return parts.join(' · ');
 }
 
 function startWeeklyEdit() {
-  view.editWeekly = true;
   const c = view.schedule.curfew;
   view.curfewDraft = {
     weekday: c.weekday === null ? '' : formatTime(c.weekday),
@@ -605,7 +633,7 @@ function finishWeekly() {
   }
   view.schedule.weekly = rangesFromRows(view.weeklyRows);
   view.schedule.weeklySet = true;
-  view.editWeekly = false;
+  view.weeklyOpen = false;
   view.weeklyRows = null;
   view.curfewDraft = null;
   scheduleSave();
@@ -660,9 +688,8 @@ function weeklyEditor() {
   });
 
   return h(
-    'section',
-    { class: 'card weekly', id: 'weekly', 'aria-labelledby': 'weekly-h' },
-    h('h2', { id: 'weekly-h' }, first ? 'Jaký máš běžný týden?' : 'Tvůj běžný týden'),
+    'div',
+    { class: 'wk-body', id: 'weekly-body' },
     h(
       'p',
       { class: 'muted' },
@@ -676,28 +703,6 @@ function weeklyEditor() {
       h('button', { type: 'button', class: 'btn primary go', onclick: finishWeekly }, 'Hotovo'),
       first && !rows.length ? h('button', { type: 'button', class: 'link', onclick: finishWeekly }, 'Nemám pravidelný rozvrh') : null,
     ),
-  );
-}
-
-function weeklySummary() {
-  const items = [];
-  for (let wd = 0; wd < 7; wd++) {
-    const ranges = weeklyRanges(view.schedule, wd);
-    if (ranges.length) items.push(h('li', null, h('span', { class: 'wk-sum__day' }, DAY_SHORT[wd]), h('span', null, ranges.map((r) => rangeText(r)).join(', '))));
-  }
-  return h(
-    'section',
-    { class: 'card weekly is-summary', id: 'weekly', 'aria-labelledby': 'weekly-h' },
-    h(
-      'div',
-      { class: 'card-head' },
-      h('h2', { id: 'weekly-h' }, 'Tvůj běžný týden'),
-      h('button', { type: 'button', class: 'link', onclick: () => { startWeeklyEdit(); render(); } }, 'Upravit'),
-    ),
-    items.length
-      ? h('ul', { class: 'wk-sum' }, items)
-      : h('p', { class: 'muted' }, 'Žádné pravidelné časy. Jednotlivé dny můžeš změnit v kalendáři.'),
-    curfewText() ? h('p', { class: 'wk-curfew' }, h('b', null, 'Večerka: '), curfewText()) : null,
   );
 }
 

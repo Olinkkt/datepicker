@@ -135,6 +135,11 @@ label {
   gap: 1rem;
 }
 
+/* a long one-line text (the week's summary) is cut with "…" instead of widening the page */
+.app > * {
+  min-width: 0;
+}
+
 .stack {
   display: grid;
   gap: 0.75rem;
@@ -535,6 +540,64 @@ p.note {
 
 /* ------------------------------------------------------------ the usual week */
 
+.weekly {
+  padding-block: 0.25rem;
+}
+
+.weekly.is-open {
+  padding-bottom: 1.25rem;
+}
+
+.wk-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 56px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wk-toggle__title {
+  flex: none;
+  font-family: var(--display);
+  font-size: 1.125rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.wk-toggle__sum {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wk-toggle__chev {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  transition: transform 150ms ease-out;
+}
+
+.weekly.is-open .wk-toggle__chev {
+  transform: rotate(180deg);
+}
+
+.weekly > .wk-body {
+  margin-top: 0.25rem;
+}
+
+.wk-body > * + * {
+  margin-top: 1rem;
+}
+
 .wk-days {
   display: grid;
   column-gap: 2rem;
@@ -600,34 +663,11 @@ p.note {
   gap: 0.75rem;
 }
 
-.wk-curfew b {
-  font-weight: 500;
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem 1.5rem;
-}
-
-.wk-sum {
-  display: grid;
-  gap: 0.375rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.wk-sum li {
-  display: flex;
-  gap: 0.75rem;
-}
-
-.wk-sum__day {
-  flex: none;
-  width: 1.75rem;
-  font-weight: 500;
 }
 
 /* ------------------------------------------------------------ the calendar */
