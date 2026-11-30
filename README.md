@@ -19,11 +19,14 @@ The app is in Czech and called **Kebábkův date picker**.
 - **Tap a day** to see who can when, and to change just that date: as usual, **Můžu**, **Nemůžu**, **Záleží**
   (with a note), or your own typed times. A typed time can also be **Můžu**: then that date counts only
   those times (even under 2 hours), and dates someone picked like that are listed first among the best days.
+- **Date ideas** (Nápady na rande): add your own ideas and swipe through the deck like on Tinder: drag a card
+  right (or ♥, or the right arrow key) for **Chci**, left for **Nechci**. Your partner's ideas come first, then
+  16 starter ideas. An idea you add counts as your yes. When you both want the same idea it moves to **Shody**
+  and the app says so. The last swipe can be undone, and ideas you turned down can be gone through again.
+- Saving happens on its own; a small message at the bottom says when changes are saved or a save failed.
 
 Schedules saved by the first version (hour slots) are converted automatically when the server starts; the
 original file is kept as `data/db.before-calendar.json`.
-
-Date ideas and swiping are not built yet.
 
 ## Run it
 

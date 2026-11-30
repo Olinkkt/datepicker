@@ -3,6 +3,7 @@ import {
   addDays, curfewOn, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, ownRangesOn, parseDateKey,
   parseTime, rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
 } from './planner.js';
+import { MAX_IDEA, NO, YES, allIdeas, deckFor, matchesOf, voteOf } from './ideas.js';
 
 const app = document.getElementById('app');
 
@@ -94,6 +95,23 @@ const storage = {
     } catch { /* private mode etc. – the app still works for this visit */ }
   },
 };
+
+// One small message at the bottom of the screen: "saved", a failed save, a new match.
+const toastEl = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' });
+document.body.append(toastEl);
+let toastTimer = null;
+
+/** Show `text` for `ms` milliseconds (0 = until the next message); `toast(null)` hides it. */
+function toast(text, kind = '', ms = 2000) {
+  clearTimeout(toastTimer);
+  if (text === null) {
+    toastEl.classList.remove('is-shown');
+    return;
+  }
+  toastEl.textContent = text;
+  toastEl.className = `toast ${kind} is-shown`;
+  if (ms) toastTimer = setTimeout(() => toastEl.classList.remove('is-shown'), ms);
+}
 
 const fmtDate = (d) => `${d.getDate()}. ${d.getMonth() + 1}.`;
 const fmtEnd = (minutes) => (minutes >= DAY_END ? 'půlnoc' : formatTime(minutes));
@@ -248,6 +266,10 @@ function openCouple(code) {
     weeklyOpen: null, // the usual-week dropdown; null = open only until the week is first set
     weeklyRows: null, // rows being typed in the weekly card
     dayRows: null, // { key, rows } being typed for one date's own times
+    pendingVotes: {}, // swipes not confirmed by the server yet, so a poll does not undo them
+    lastSwipe: null, // the idea id the undo button takes back
+    deckTop: null, // the card on top of the deck stays there even when new ideas arrive
+    knownMatches: null, // matches already seen, to announce new ones
     dirty: false,
     saving: false,
     saveAgain: false,
@@ -265,6 +287,7 @@ function leaveCouple() {
   clearInterval(view.pollTimer);
   clearTimeout(view.saveTimer);
   view = null;
+  toast(null);
 }
 
 async function loadCouple(v) {
@@ -282,6 +305,7 @@ async function loadCouple(v) {
 
 function applyCouple(couple) {
   view.couple = couple;
+  for (const [ideaId, vote] of Object.entries(view.pendingVotes ?? {})) setLocalVote(ideaId, vote);
   if (!couple.members.some((m) => m.id === view.meId)) view.meId = null;
   // Only this page edits my schedule, so keep local edits that are not saved yet.
   if (view.meId && (!view.schedule || (!view.dirty && !view.saving))) {
@@ -304,6 +328,7 @@ async function poll(v) {
       render();
     } else if (v.meId) {
       refreshCalendar(); // the partner's changes; leaves every field as it is
+      refreshIdeas();
     }
   } catch {
     /* try again on the next tick */
@@ -425,7 +450,6 @@ function topbar() {
           { class: 'whoami' },
           h('span', null, 'Jsi ', h('strong', null, mine.name)),
           h('button', { class: 'link', type: 'button', onclick: () => { storage.set(`me:${view.code}`, null); view.meId = null; render(); } }, 'Přepnout'),
-          h('span', { id: 'save-status', class: `save-status ${view.saveState}`, 'aria-live': 'polite' }, saveText()),
         )
       : null,
   );
@@ -434,7 +458,7 @@ function topbar() {
 function renderCouple() {
   // a date that has passed since the page was opened is not shown as the chosen day
   if (parseDateKey(view.selected) < startOfDay(new Date())) view.selected = dateKey(new Date());
-  mount(topbar(), partner() ? null : inviteCard(), weeklyCard(), calendarCard());
+  mount(topbar(), partner() ? null : inviteCard(), weeklyCard(), calendarCard(), ideasCard());
 }
 
 function inviteCard() {
@@ -1081,25 +1105,351 @@ function setDayMode(key, mode) {
   }
 }
 
-// ---------------------------------------------------------------- saving
+// ---------------------------------------------------------------- date ideas
 
-function saveText() {
-  return {
-    pending: 'Ukládám…',
-    saving: 'Ukládám…',
-    saved: 'Uloženo',
-    error: 'Nepodařilo se uložit – zkouším to znovu…',
-  }[view.saveState];
+const DECK_SHOWN = 3; // cards drawn in the stack
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function ideaCount(n) {
+  if (n === 1) return '1 nápad';
+  return n > 1 && n < 5 ? `${n} nápady` : `${n} nápadů`;
 }
 
+function ideaSource(idea) {
+  if (!idea.by) return 'Tip do začátku';
+  if (idea.by === view.meId) return 'Tvůj nápad';
+  const author = view.couple.members.find((m) => m.id === idea.by);
+  return author ? `Navrhuje ${author.name}` : 'Nápad';
+}
+
+function setLocalVote(ideaId, vote) {
+  if (!view.meId) return;
+  const votes = ((view.couple.votes ??= {})[view.meId] ??= {});
+  if (vote === null) delete votes[ideaId];
+  else votes[ideaId] = vote;
+}
+
+/** My deck, with the card already on top kept there (a partner's new idea must not swap it away). */
+function myDeck() {
+  const deck = deckFor(view.couple, view.meId);
+  const i = deck.findIndex((idea) => idea.id === view.deckTop);
+  if (i > 0) deck.unshift(deck.splice(i, 1)[0]);
+  view.deckTop = deck[0]?.id ?? null;
+  return deck;
+}
+
+function ideasCard() {
+  view.knownMatches ??= new Set(matchesOf(view.couple).map((i) => i.id));
+  return h(
+    'section',
+    { class: 'card ideas', id: 'ideas', 'aria-labelledby': 'ideas-h' },
+    h('div', { class: 'card-head' }, h('h2', { id: 'ideas-h' }, 'Nápady na rande'), h('span', { id: 'deck-count', class: 'muted small' }, deckCountText())),
+    h(
+      'div',
+      { class: 'ideas-layout' },
+      h('div', { id: 'deck', class: 'deck-wrap' }, deckView()),
+      h('div', { class: 'ideas-side' }, ideaForm(), h('div', { id: 'idea-lists', class: 'idea-lists' }, ideaLists())),
+    ),
+  );
+}
+
+function deckCountText() {
+  const n = deckFor(view.couple, view.meId).length;
+  return n ? `Zbývá ${ideaCount(n)}` : '';
+}
+
+function deckView() {
+  const deck = myDeck();
+  const undo = view.lastSwipe
+    ? h('button', { type: 'button', class: 'link undo', onclick: undoSwipe }, 'Vrátit poslední')
+    : null;
+
+  if (!deck.length) {
+    const rejected = allIdeas(view.couple).filter((i) => voteOf(view.couple, view.meId, i.id) === NO);
+    return [
+      h(
+        'div',
+        { class: 'deck-empty' },
+        heart('deck-empty__heart'),
+        h('p', null, h('strong', null, 'Všechno máš projeté.')),
+        h('p', { class: 'muted small' }, partner() ? `Přidej vlastní nápad, nebo počkej, co vymyslí ${partner().name}.` : 'Přidej vlastní nápad.'),
+        rejected.length
+          ? h('button', { type: 'button', class: 'link', onclick: reviewRejected }, `Projít znovu odmítnuté (${rejected.length})`)
+          : null,
+      ),
+      undo,
+    ];
+  }
+
+  const shown = deck.slice(0, DECK_SHOWN);
+  const before = view.deckDepths ?? {};
+  view.deckDepths = Object.fromEntries(shown.map((idea, depth) => [idea.id, depth]));
+  const cards = shown.map((idea, depth) => ideaCardEl(idea, depth, before[idea.id])).reverse(); // top card last, so it paints on top
+  return [
+    h('div', { class: 'deck', role: 'group', 'aria-label': 'Nápady k výběru. Šipka doprava chci, doleva nechci.' }, cards),
+    h(
+      'div',
+      { class: 'deck-actions' },
+      h('button', { type: 'button', class: 'swipe-btn no', 'aria-label': 'Nechci', onclick: () => swipeTop(NO) }, '✕'),
+      h('button', { type: 'button', class: 'swipe-btn yes', 'aria-label': 'Chci', onclick: () => swipeTop(YES) }, heart()),
+    ),
+    undo,
+  ];
+}
+
+function ideaCardEl(idea, depth, depthBefore) {
+  const top = depth === 0;
+  const card = h(
+    'article',
+    {
+      class: 'idea-card',
+      dataset: { depth: depthBefore ?? depth, id: idea.id },
+      tabindex: top ? 0 : null,
+      'aria-hidden': top ? null : 'true',
+      'aria-label': top ? `${idea.text}. ${ideaSource(idea)}.` : null,
+    },
+    h('span', { class: 'stamp yes', 'aria-hidden': 'true' }, 'Chci'),
+    h('span', { class: 'stamp no', 'aria-hidden': 'true' }, 'Nechci'),
+    h('p', { class: 'idea-card__from' }, ideaSource(idea)),
+    h('p', { class: 'idea-card__text' }, idea.text),
+  );
+  // cards that moved up the stack slide into place instead of jumping
+  if (depthBefore !== undefined && depthBefore !== depth) requestAnimationFrame(() => requestAnimationFrame(() => (card.dataset.depth = depth)));
+  if (top) makeSwipeable(card, idea);
+  return card;
+}
+
+/** Drag the top card: far enough (or flicked) to a side is a vote, otherwise it springs back. */
+function makeSwipeable(card, idea) {
+  let start = null;
+  let dx = 0;
+  let dy = 0;
+  const place = () => {
+    card.style.transform = `translate(${dx}px, ${dy * 0.25}px) rotate(${dx / 16}deg)`;
+    card.style.setProperty('--yes', String(Math.max(0, Math.min(1, dx / 90))));
+    card.style.setProperty('--no', String(Math.max(0, Math.min(1, -dx / 90))));
+  };
+  const reset = () => {
+    card.classList.remove('is-dragging');
+    card.style.transform = '';
+    card.style.setProperty('--yes', '0');
+    card.style.setProperty('--no', '0');
+  };
+  card.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || view.swiping) return;
+    start = { x: e.clientX, y: e.clientY, t: performance.now() };
+    dx = dy = 0;
+    card.setPointerCapture(e.pointerId);
+    card.classList.add('is-dragging');
+    view.dragging = true;
+  });
+  card.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    dx = e.clientX - start.x;
+    dy = e.clientY - start.y;
+    place();
+  });
+  card.addEventListener('pointerup', () => {
+    if (!start) return;
+    const speed = Math.abs(dx) / Math.max(1, performance.now() - start.t);
+    start = null;
+    view.dragging = false;
+    if (Math.abs(dx) > card.offsetWidth * 0.3 || (speed > 0.6 && Math.abs(dx) > 40)) swipe(idea, dx > 0 ? YES : NO, card, dy);
+    else reset();
+  });
+  card.addEventListener('pointercancel', () => {
+    start = null;
+    view.dragging = false;
+    reset();
+  });
+  card.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') swipe(idea, YES, card);
+    else if (e.key === 'ArrowLeft') swipe(idea, NO, card);
+    else return;
+    e.preventDefault();
+  });
+}
+
+function swipeTop(vote) {
+  const card = document.querySelector('.idea-card[tabindex="0"]'); // the top card, even mid-slide
+  const idea = myDeck()[0];
+  if (idea) swipe(idea, vote, card);
+}
+
+/** Throw the card off to the side, then record the vote. */
+function swipe(idea, vote, card, dy = 0) {
+  if (view.swiping) return;
+  view.swiping = true;
+  const v = view;
+  const keepFocus = card && card.contains(document.activeElement);
+  if (card) {
+    const dir = vote === YES ? 1 : -1;
+    card.classList.remove('is-dragging');
+    card.classList.add('is-leaving');
+    card.style.setProperty(vote === YES ? '--yes' : '--no', '1');
+    if (!reducedMotion()) card.style.transform = `translate(${dir * card.offsetWidth * 1.5}px, ${dy * 0.25 + 30}px) rotate(${dir * 28}deg)`;
+    card.style.opacity = '0';
+  }
+  setTimeout(() => {
+    if (view !== v) return;
+    view.swiping = false;
+    castVote(idea, vote);
+    if (keepFocus) document.querySelector('.idea-card[tabindex="0"]')?.focus();
+  }, reducedMotion() ? 120 : 260);
+}
+
+async function castVote(idea, vote) {
+  const v = view;
+  const before = voteOf(v.couple, v.meId, idea.id);
+  setLocalVote(idea.id, vote);
+  v.pendingVotes[idea.id] = vote;
+  v.lastSwipe = vote === null ? null : idea.id;
+  if (vote === null) v.deckTop = idea.id; // an undone card comes back on top
+  refreshIdeas(true);
+  try {
+    await api(`/couples/${v.code}/members/${v.meId}/votes/${encodeURIComponent(idea.id)}`, { method: 'PUT', body: { vote } });
+  } catch (err) {
+    if (view !== v) return;
+    setLocalVote(idea.id, before);
+    if (v.lastSwipe === idea.id) v.lastSwipe = null;
+    toast(err.status === 404 ? 'Tenhle nápad mezitím někdo smazal.' : 'Nepodařilo se uložit. Zkus to znovu.', 'error', 3000);
+    refreshIdeas(true);
+  } finally {
+    if (v.pendingVotes[idea.id] === vote) delete v.pendingVotes[idea.id];
+  }
+}
+
+function undoSwipe() {
+  const idea = allIdeas(view.couple).find((i) => i.id === view.lastSwipe);
+  if (idea) castVote(idea, null);
+}
+
+/** Put every idea I said no to back into the deck. */
+async function reviewRejected() {
+  const v = view;
+  const rejected = allIdeas(v.couple).filter((i) => voteOf(v.couple, v.meId, i.id) === NO);
+  for (const idea of rejected) setLocalVote(idea.id, null);
+  v.lastSwipe = null;
+  refreshIdeas(true);
+  const results = await Promise.allSettled(
+    rejected.map((idea) => api(`/couples/${v.code}/members/${v.meId}/votes/${encodeURIComponent(idea.id)}`, { method: 'PUT', body: { vote: null } })),
+  );
+  if (view === v && results.some((r) => r.status === 'rejected')) toast('Některé nápady se nepodařilo vrátit.', 'error', 3000);
+}
+
+function ideaForm() {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const input = h('input', { id: 'idea-text', name: 'idea', maxlength: MAX_IDEA, autocomplete: 'off', placeholder: 'Třeba večeře na lodi', required: true });
+  const form = h(
+    'form',
+    {
+      class: 'idea-form',
+      onsubmit: (e) => {
+        e.preventDefault();
+        submitting(form, error, async () => {
+          const { couple } = await api(`/couples/${view.code}/ideas`, { method: 'POST', body: { memberId: view.meId, text: input.value } });
+          applyCouple(couple);
+          input.value = '';
+          refreshIdeas();
+          toast(partner() ? `Přidáno. ${partner().name} ho uvidí mezi nápady.` : 'Přidáno.', 'saved', 2400);
+        });
+      },
+    },
+    h('label', { for: 'idea-text' }, 'Máš nápad? Přidej ho'),
+    h('div', { class: 'idea-form__row' }, input, h('button', { type: 'submit', class: 'btn primary' }, 'Přidat')),
+    error,
+  );
+  return form;
+}
+
+function ideaLists() {
+  const matches = matchesOf(view.couple);
+  const mine = allIdeas(view.couple).filter((i) => i.by === view.meId);
+  const matchIds = new Set(matches.map((i) => i.id));
+  const fresh = new Set(matches.filter((i) => !view.knownMatches.has(i.id)).map((i) => i.id));
+  view.knownMatches = matchIds;
+
+  const out = [h('h3', null, 'Shody')];
+  if (!partner()) {
+    out.push(h('p', { class: 'muted small' }, 'Shody uvidíš, až se připojí tvůj protějšek a začne swipovat.'));
+  } else if (!matches.length) {
+    out.push(h('p', { class: 'muted small' }, 'Zatím žádná. Když budete oba chtít stejný nápad, objeví se tady.'));
+  } else {
+    out.push(
+      h(
+        'ul',
+        { class: 'idea-list matches' },
+        matches.map((i) => h('li', { class: fresh.has(i.id) ? 'is-new' : null }, heart('match-heart'), h('span', { class: 'idea-list__text' }, i.text))),
+      ),
+    );
+  }
+
+  if (mine.length) {
+    out.push(
+      h('h3', null, 'Tvoje nápady'),
+      h(
+        'ul',
+        { class: 'idea-list mine' },
+        mine.map((i) =>
+          h(
+            'li',
+            null,
+            h('span', { class: 'idea-list__text' }, i.text),
+            matchIds.has(i.id) ? h('span', { class: 'chip' }, 'shoda') : null,
+            h('button', { type: 'button', class: 'icon-btn remove', 'aria-label': `Smazat nápad ${i.text}`, onclick: () => deleteIdea(i) }, '×'),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // a new match: announce it once (the partner's swipe arrives with the poll)
+  const newest = matches.find((i) => fresh.has(i.id));
+  if (newest) toast(`Shoda! Oba chcete: ${newest.text}`, 'match', 3500);
+  return out;
+}
+
+async function deleteIdea(idea) {
+  const v = view;
+  try {
+    const { couple } = await api(`/couples/${v.code}/ideas/${encodeURIComponent(idea.id)}`, { method: 'DELETE', body: { memberId: v.meId } });
+    if (view !== v) return;
+    if (v.lastSwipe === idea.id) v.lastSwipe = null;
+    applyCouple(couple);
+    refreshIdeas(true);
+  } catch (err) {
+    if (view === v) toast(err.message, 'error', 3000);
+  }
+}
+
+/** Redraw the deck and the lists from the data; the deck is left alone while a card is held. */
+function refreshIdeas(force = false) {
+  if (!document.getElementById('ideas')) return;
+  const count = document.getElementById('deck-count');
+  if (count) count.textContent = deckCountText();
+  const lists = document.getElementById('idea-lists');
+  if (lists) {
+    lists.replaceChildren();
+    append(lists, ideaLists());
+  }
+  const deckEl = document.getElementById('deck');
+  if (!deckEl || view.dragging || view.swiping) return;
+  const shown = myDeck().slice(0, DECK_SHOWN).map((i) => i.id).join();
+  const drawn = [...deckEl.querySelectorAll('.idea-card')].map((c) => c.dataset.id).reverse().join();
+  if (!force && shown === drawn && Boolean(view.lastSwipe) === Boolean(deckEl.querySelector('.undo'))) return;
+  deckEl.replaceChildren();
+  append(deckEl, deckView());
+}
+
+// ---------------------------------------------------------------- saving
+
 function setSaveState(v, state) {
+  const before = v.saveState;
   v.saveState = state;
   if (view !== v) return;
-  const el = document.getElementById('save-status');
-  if (el) {
-    el.className = `save-status ${state}`;
-    el.textContent = saveText();
-  }
+  // typing shows nothing; a finished save says so briefly, a failed one stays until it works
+  if (state === 'saved' && before !== 'saved') toast('Změny uloženy', 'saved', 1600);
+  else if (state === 'error') toast('Nepodařilo se uložit – zkouším to znovu…', 'error', 0);
 }
 
 function scheduleSave() {
