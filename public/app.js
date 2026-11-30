@@ -702,10 +702,52 @@ function weeklyCard() {
 }
 
 function openWeekly() {
+  if (view.weeklyClosing) return;
   startWeeklyEdit();
   view.weeklyOpen = true;
-  view.weeklyOpening = true;
   render();
+  animateWeekly('open');
+}
+
+const EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+const WEEKLY_MS = 220;
+
+/**
+ * The usual week folding open or shut. The section is redrawn on every toggle, so a CSS transition never
+ * sees a change; WAAPI animates the measured height instead (an accordion: height is the one layout
+ * property worth animating here, kept short). Closing plays first and calls `done` to redraw it shut.
+ */
+function animateWeekly(direction, done = () => {}) {
+  const body = document.getElementById('weekly-body');
+  const chevron = document.querySelector('.wk-toggle__chev');
+  if (!body) return done();
+  const opening = direction === 'open';
+  const fade = [{ opacity: 0 }, { opacity: 1 }];
+  let frames = fade;
+  if (!reducedMotion()) {
+    const { marginTop } = getComputedStyle(body);
+    const shut = { height: '0px', marginTop: '0px', opacity: 0 };
+    const open = { height: `${body.offsetHeight}px`, marginTop, opacity: 1 };
+    frames = [shut, open];
+    chevron?.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(180deg)' }], {
+      duration: WEEKLY_MS,
+      easing: EASE_OUT,
+      direction: opening ? 'normal' : 'reverse',
+      fill: opening ? 'none' : 'forwards',
+    });
+  }
+  body.style.overflow = 'hidden';
+  if (!opening) view.weeklyClosing = true;
+  const animation = body.animate(opening ? frames : [...frames].reverse(), {
+    duration: reducedMotion() ? 150 : WEEKLY_MS,
+    easing: reducedMotion() ? 'ease' : EASE_OUT,
+    fill: opening ? 'none' : 'forwards', // a closing body stays shut until it is redrawn
+  });
+  animation.onfinish = () => {
+    body.style.overflow = '';
+    if (!opening) view.weeklyClosing = false;
+    done();
+  };
 }
 
 /** "Po, Út, St · večerka 22:00" */
@@ -743,11 +785,17 @@ function finishWeekly() {
   }
   view.schedule.weekly = rangesFromRows(view.weeklyRows);
   view.schedule.weeklySet = true;
-  view.weeklyOpen = false;
-  view.weeklyRows = null;
-  view.curfewDraft = null;
   scheduleSave();
-  render();
+  refreshCalendar();
+  if (view.weeklyClosing) return;
+  const v = view;
+  animateWeekly('close', () => {
+    if (view !== v) return;
+    v.weeklyOpen = false;
+    v.weeklyRows = null;
+    v.curfewDraft = null;
+    render();
+  });
 }
 
 function weeklyEditor() {
@@ -799,7 +847,7 @@ function weeklyEditor() {
 
   return h(
     'div',
-    { class: `wk-body${takeFlag('weeklyOpening') ? ' is-opening' : ''}`, id: 'weekly-body' },
+    { class: 'wk-body', id: 'weekly-body' },
     h(
       'p',
       { class: 'muted' },

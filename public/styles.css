@@ -1669,17 +1669,7 @@ p.note {
   animation: rise-in 280ms var(--ease-out) both;
 }
 
-/* the usual week folding open: the rows drop in from under the header */
-.wk-body.is-opening {
-  animation: drop-in 220ms var(--ease-out) both;
-}
-
-@keyframes drop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
+/* the usual week folds open and shut in app.js (animateWeekly): its height is measured there */
 
 /* another day picked: its panel fades in instead of swapping */
 .day.is-fresh > * {
@@ -1694,7 +1684,6 @@ p.note {
 @media (prefers-reduced-motion: reduce) {
   .app.is-entering > *,
   .app.is-entering > .prompts > *,
-  .wk-body.is-opening,
   .proposal.is-new {
     animation: fade-in 200ms ease both;
   }
