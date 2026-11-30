@@ -57,7 +57,8 @@ function append(el, children) {
 function heart(className = 'heart') {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
+  // the drawn heart spans y 5–21, so the box starts at 1 to put it in the middle (centered next to text)
+  svg.setAttribute('viewBox', '0 1 24 24');
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', className);
   const path = document.createElementNS(ns, 'path');

@@ -482,6 +482,11 @@ label {
   fill: var(--accent);
 }
 
+/* the row centers on the line box; the letters sit half a pixel higher */
+.brand .heart {
+  transform: translateY(-0.5px);
+}
+
 .whoami {
   display: flex;
   flex-wrap: wrap;
