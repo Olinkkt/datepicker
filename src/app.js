@@ -3,6 +3,8 @@ import path from 'node:path';
 import { randomInt, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
+import { MusicError, appleDeveloperToken, appleLibrary, spotifyLibrary, spotifySignIn, spotifyToken } from './music.js';
+import { SERVICES, compareMusic, mergeLibraries } from '../public/music.js';
 import {
   ACCEPTED, DECLINED, MAX_IDEA, MAX_IDEAS, MAX_PLANS, NO, PROPOSED, YES, cleanIdea, hasIdea, isStarterId, matchesOf,
 } from '../public/ideas.js';
@@ -35,19 +37,25 @@ const CONTENT_TYPES = {
 };
 
 // Everything comes from this server except the fonts (Instrument Sans, DM Mono from Google Fonts).
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': [
-    "default-src 'self'",
-    "style-src 'self' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data:",
-    "base-uri 'none'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-  ].join('; '),
-};
+const SECURITY_HEADERS = securityHeaders(false);
+
+/** Apple Music needs its MusicKit script and API; everything else stays on this server. */
+function securityHeaders(apple) {
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': [
+      "default-src 'self'",
+      ...(apple ? ["script-src 'self' https://js-cdn.music.apple.com", "connect-src 'self' https://*.apple.com"] : []),
+      "style-src 'self' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com",
+      "img-src 'self' data:",
+      "base-uri 'none'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+  };
+}
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -109,12 +117,15 @@ export async function createStore(file) {
   };
 }
 
-export function createApp(store) {
+export function createApp(store, { music = { spotify: null, apple: null } } = {}) {
+  store.data.music ??= {}; // song lists, kept apart from the couples so polling stays small
+  const ctx = { store, music, pending: new Map(), headers: securityHeaders(Boolean(music.apple)) };
   return async function handle(req, res) {
+    res.securityHeaders = ctx.headers;
     try {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname.startsWith('/api/')) {
-        await handleApi(req, res, url, store);
+        await handleApi(req, res, url, ctx);
       } else if (req.method === 'GET' || req.method === 'HEAD') {
         await serveStatic(req, res, url.pathname);
       } else {
@@ -128,9 +139,11 @@ export function createApp(store) {
   };
 }
 
-async function handleApi(req, res, url, store) {
+async function handleApi(req, res, url, ctx) {
+  const { store } = ctx;
   const parts = url.pathname.split('/').filter(Boolean); // ['api', 'couples', code, 'members', id, 'schedule']
   const { couples } = store.data;
+  if (parts[1] === 'music') return handleMusic(req, res, url, parts, ctx);
   if (parts[1] !== 'couples') throw new HttpError(404, 'Nenalezeno.');
 
   // POST /api/couples  { name }
@@ -255,6 +268,47 @@ async function handleApi(req, res, url, store) {
     return sendJson(res, 200, { couple });
   }
 
+  // GET /api/couples/:code/music: what the two have in common (never anyone's whole library)
+  if (parts.length === 4 && parts[3] === 'music' && req.method === 'GET') {
+    return sendJson(res, 200, { common: commonMusic(ctx, couple) });
+  }
+
+  // POST /api/couples/:code/members/:id/music/spotify/start  { returnTo }: where to send the browser
+  if (parts.length === 8 && parts[3] === 'members' && parts[5] === 'music' && parts[6] === 'spotify' && parts[7] === 'start' && req.method === 'POST') {
+    const member = memberOf(couple, parts[4]);
+    if (!ctx.music.spotify) throw new HttpError(404, 'Spotify tu není zapnutý.');
+    const returnTo = backAddress((await readJson(req)).returnTo, req.headers.origin);
+    const { state, verifier, url: authorizeUrl } = spotifySignIn(ctx.music.spotify);
+    for (const [key, p] of ctx.pending) if (Date.now() - p.at > SIGN_IN_MS || ctx.pending.size > 100) ctx.pending.delete(key);
+    ctx.pending.set(state, { verifier, code: couple.code, memberId: member.id, returnTo, at: Date.now() });
+    return sendJson(res, 200, { url: authorizeUrl });
+  }
+
+  // POST /api/couples/:code/members/:id/music/apple  { userToken }: read the library once with MusicKit's token
+  if (parts.length === 7 && parts[3] === 'members' && parts[5] === 'music' && parts[6] === 'apple' && req.method === 'POST') {
+    const member = memberOf(couple, parts[4]);
+    if (!ctx.music.apple) throw new HttpError(404, 'Apple Music tu není zapnutý.');
+    const { userToken } = await readJson(req);
+    if (typeof userToken !== 'string' || !userToken || userToken.length > 4096) throw new HttpError(400, 'Chybí přístup k Apple Music.');
+    try {
+      saveLibrary(ctx, couple, member.id, 'apple', await appleLibrary(ctx.music.apple, userToken));
+    } catch (err) {
+      if (!(err instanceof MusicError)) throw err;
+      throw new HttpError(err.kind === 'access' ? 403 : 502, err.kind === 'access' ? 'Apple Music nepovolil přístup ke knihovně.' : err.message);
+    }
+    return sendJson(res, 200, { couple });
+  }
+
+  // DELETE /api/couples/:code/members/:id/music/:service: forget that service's songs
+  if (parts.length === 7 && parts[3] === 'members' && parts[5] === 'music' && req.method === 'DELETE') {
+    const member = memberOf(couple, parts[4]);
+    if (!SERVICES.includes(parts[6])) throw new HttpError(404, 'Nenalezeno.');
+    delete ctx.store.data.music[couple.code]?.[member.id]?.[parts[6]];
+    if (couple.musicStatus?.[member.id]) delete couple.musicStatus[member.id][parts[6]];
+    store.save();
+    return sendJson(res, 200, { couple });
+  }
+
   // PUT /api/couples/:code/members/:id/votes/:ideaId  { vote: 'yes' | 'no' | null }
   if (parts.length === 7 && parts[3] === 'members' && parts[5] === 'votes' && req.method === 'PUT') {
     const member = memberOf(couple, parts[4]);
@@ -269,6 +323,108 @@ async function handleApi(req, res, url, store) {
   }
 
   throw new HttpError(404, 'Nenalezeno.');
+}
+
+// ---------------------------------------------------------------- music
+
+const SIGN_IN_MS = 15 * 60_000; // how long a started Spotify sign-in can come back
+
+/** GET /api/music/... : what is switched on, Apple's developer token, Spotify's way back. */
+async function handleMusic(req, res, url, parts, ctx) {
+  const { music } = ctx;
+  if (parts.length === 3 && parts[2] === 'config' && req.method === 'GET') {
+    return sendJson(res, 200, { spotify: Boolean(music.spotify), apple: Boolean(music.apple) });
+  }
+  if (parts.length === 4 && parts[2] === 'apple' && parts[3] === 'token' && req.method === 'GET') {
+    if (!music.apple) throw new HttpError(404, 'Apple Music tu není zapnutý.');
+    return sendJson(res, 200, { token: appleDeveloperToken(music.apple) });
+  }
+  if (parts.length === 4 && parts[2] === 'spotify' && parts[3] === 'callback' && req.method === 'GET') {
+    return spotifyCallback(res, url, ctx);
+  }
+  throw new HttpError(404, 'Nenalezeno.');
+}
+
+/** Spotify sends the browser back here; read the library, forget the token, return to the couple page. */
+async function spotifyCallback(res, url, ctx) {
+  const state = url.searchParams.get('state') ?? '';
+  const pending = ctx.pending.get(state);
+  ctx.pending.delete(state);
+  if (!pending || Date.now() - pending.at > SIGN_IN_MS || !ctx.music.spotify) {
+    return sendPage(res, 400, 'Tohle přihlášení vypršelo. Vrať se do aplikace a zkus to znovu.');
+  }
+  const back = (result) => redirect(res, `${pending.returnTo}#/p/${pending.code}/hudba/${result}`);
+  if (url.searchParams.get('error')) return back(url.searchParams.get('error') === 'access_denied' ? 'zruseno' : 'chyba');
+  const couple = Object.hasOwn(ctx.store.data.couples, pending.code) ? ctx.store.data.couples[pending.code] : null;
+  if (!couple?.members.some((m) => m.id === pending.memberId)) return back('chyba');
+  try {
+    const token = await spotifyToken(ctx.music.spotify, url.searchParams.get('code') ?? '', pending.verifier);
+    saveLibrary(ctx, couple, pending.memberId, 'spotify', await spotifyLibrary(ctx.music.spotify, token));
+    return back('ok');
+  } catch (err) {
+    if (!(err instanceof MusicError)) console.error(err);
+    return back(err.kind === 'access' ? 'pristup' : 'chyba');
+  }
+}
+
+/** Only back to the page that started the sign-in (same origin), never anywhere else. */
+function backAddress(value, origin) {
+  let target;
+  try {
+    target = new URL(String(value));
+  } catch {
+    throw new HttpError(400, 'Neplatná adresa.');
+  }
+  if (!/^https?:$/.test(target.protocol) || !origin || target.origin !== origin) throw new HttpError(400, 'Neplatná adresa.');
+  return target.origin + target.pathname;
+}
+
+function saveLibrary(ctx, couple, memberId, service, library) {
+  const at = new Date().toISOString();
+  const forCouple = (ctx.store.data.music[couple.code] ??= {});
+  (forCouple[memberId] ??= {})[service] = { at, ...library };
+  couple.musicStatus ??= {};
+  (couple.musicStatus[memberId] ??= {})[service] = { at, tracks: library.tracks.length };
+  ctx.store.save();
+}
+
+const MAX_SHOWN = { tracks: 200, artists: 60 };
+
+function commonMusic(ctx, couple) {
+  if (couple.members.length < 2) return null;
+  const [a, b] = couple.members;
+  const libraryOf = (m) => {
+    const saved = ctx.store.data.music[couple.code]?.[m.id] ?? {};
+    return SERVICES.some((s) => saved[s]) ? mergeLibraries(SERVICES.map((s) => saved[s])) : null;
+  };
+  const [libA, libB] = [libraryOf(a), libraryOf(b)];
+  if (!libA || !libB) return null;
+  const found = compareMusic(libA, libB);
+  const who = (topA, topB) => [...(topA ? [a.id] : []), ...(topB ? [b.id] : [])];
+  return {
+    score: found.score,
+    trackCount: found.tracks.length,
+    artistCount: found.artists.length,
+    tracks: found.tracks.slice(0, MAX_SHOWN.tracks).map((t) => ({
+      title: t.title,
+      artist: t.artist,
+      urls: { [a.id]: t.urlA, [b.id]: t.urlB },
+      topFor: who(t.topA, t.topB),
+    })),
+    artists: found.artists.slice(0, MAX_SHOWN.artists).map((x) => ({ name: x.name, topFor: who(x.topA, x.topB), songs: x.songs })),
+  };
+}
+
+function redirect(res, location) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...(res.securityHeaders ?? SECURITY_HEADERS) });
+  res.end();
+}
+
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function sendPage(res, status, message) {
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...(res.securityHeaders ?? SECURITY_HEADERS) });
+  res.end(`<!doctype html><html lang="cs"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kebábkův date picker</title><link rel="stylesheet" href="/styles.css"><main class="app"><section class="card stack"><p>${escapeHtml(message)}</p><p><a href="/">Zpět do aplikace</a></p></section></main></html>`);
 }
 
 function memberOf(couple, id) {
@@ -396,7 +552,7 @@ async function readJson(req) {
 }
 
 function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...(res.securityHeaders ?? SECURITY_HEADERS) });
   res.end(JSON.stringify(body));
 }
 
@@ -422,7 +578,7 @@ async function serveStatic(req, res, pathname) {
   res.writeHead(200, {
     'Content-Type': CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream',
     'Cache-Control': 'no-cache',
-    ...SECURITY_HEADERS,
+    ...(res.securityHeaders ?? SECURITY_HEADERS),
   });
   res.end(req.method === 'HEAD' ? undefined : body);
 }
