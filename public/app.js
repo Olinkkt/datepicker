@@ -834,17 +834,28 @@ function topbar() {
     { class: 'topbar' },
     h('a', { href: '#/', class: 'brand' }, heart(), 'Kebábkův date picker'),
     kindOf(view.couple) === COUPLE ? null : spaceHeading(),
-    mine
-      ? h(
-          'div',
-          { class: 'whoami' },
-          h('span', null, 'Jsi ', h('strong', null, mine.name)),
-          h('button', { class: 'link', type: 'button', onclick: copyPersonalLink }, 'Další zařízení'),
-          h('button', { class: 'link', type: 'button', onclick: () => { storage.set(`me:${view.code}`, null); view.meId = null; render(); } }, 'Přepnout'),
-        )
-      : null,
+    mine ? whoMenu(mine) : null,
   );
 }
+
+/** Who this device is: a small initial in the corner; tapping it opens the two things you can do about it. */
+function whoMenu(mine) {
+  const menu = h(
+    'div',
+    { id: 'who-menu', class: 'who-menu', popover: 'auto', role: 'menu', 'aria-label': `Jsi ${mine.name}` },
+    h('p', { class: 'who-menu__name' }, 'Jsi ', h('strong', null, mine.name)),
+    h('button', { type: 'button', role: 'menuitem', class: 'who-menu__item', onclick: () => { menu.hidePopover(); copyPersonalLink(); } },
+      h('span', null, 'Další zařízení'), h('span', { class: 'small muted' }, 'Zkopíruje tvůj osobní odkaz')),
+    h('button', { type: 'button', role: 'menuitem', class: 'who-menu__item', onclick: () => { menu.hidePopover(); storage.set(`me:${view.code}`, null); view.meId = null; render(); } },
+      h('span', null, 'Přepnout'), h('span', { class: 'small muted' }, 'Jsem někdo jiný z vás')),
+  );
+  return [
+    h('button', { type: 'button', class: 'who-avatar', popovertarget: 'who-menu', 'aria-label': `Jsi ${mine.name}. Možnosti` }, initial(mine.name)),
+    menu,
+  ];
+}
+
+const initial = (name) => [...name.trim()][0]?.toLocaleUpperCase('cs') ?? '?';
 
 /** A link that makes another device of yours act as you: it carries your key, so it is only for you. */
 async function copyPersonalLink() {
