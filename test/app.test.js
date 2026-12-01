@@ -171,7 +171,7 @@ test('an account lists its spaces; people from before accounts are claimed with 
     const claim = (key) => call(url, '/api/me/claim', 'POST', { claims: [{ code: 'OLDK2345', memberId: 'a', key }] }, { cookie }).then((r) => r.json());
     assert.equal((await claim('spatny')).claimed, 0, 'a wrong key');
     assert.equal((await claim('klic-a')).claimed, 1);
-    assert.deepEqual((await me()).spaces, [{ code: 'OLDK2345', memberId: 'a' }]);
+    assert.deepEqual((await me()).spaces, [{ code: 'OLDK2345', memberId: 'a', kind: 'couple' }]);
     assert.equal((await me()).user.name, 'A');
     // and nobody else can claim A any more
     const someone = await signup(url, 'B');

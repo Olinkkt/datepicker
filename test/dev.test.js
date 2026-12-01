@@ -92,3 +92,14 @@ test('a test member fills the couple, and others-accept agrees to my open propos
   assert.equal(res.body.accepted, 1);
   assert.equal(on.store.data.couples[code].plans[0].status, 'accepted');
 });
+
+test('switching person moves the account to the test member and back', async () => {
+  const a = (await json(on.base, '/api/couples', 'POST', { name: 'Anna' })).body;
+  const code = a.couple.code;
+  const test = (await json(on.base, `/api/dev/couples/${code}/test-member`, 'POST', {})).body;
+  const switched = await json(on.base, `/api/dev/couples/${code}/switch`, 'POST', { memberId: test.memberId }, { as: a.memberId });
+  assert.equal(switched.status, 200);
+  assert.equal(switched.body.couple.me, test.memberId);
+  assert.equal((await json(on.base, `/api/dev/couples/${code}/switch`, 'POST', { memberId: a.memberId }, { as: a.memberId })).body.couple.me, a.memberId);
+  assert.equal((await json(off.base, `/api/dev/couples/${code}/switch`, 'POST', { memberId: a.memberId }, { stranger: true })).status, 404, 'not without dev tools');
+});

@@ -420,6 +420,7 @@ const RESETS = ['mine', 'votes', 'ideas', 'plans', 'schedules', 'all'];
  * POST /api/dev/couples/:code/reset  { what, memberId? }  clears part of one space; members stay
  * POST /api/dev/couples/:code/others-yes  { memberId }  everyone else wants every idea (to try a match)
  * POST /api/dev/couples/:code/test-member              adds a member called "Test" (or "Test 2", …)
+ * POST /api/dev/couples/:code/switch  { memberId }      this account becomes that person (if no other account is)
  * POST /api/dev/couples/:code/others-accept { memberId } everyone else says yes to every open proposal
  * POST /api/dev/wipe                                     deletes every space
  */
@@ -444,6 +445,18 @@ async function handleDev(req, res, url, store) {
     settlePlans(couple);
     store.save();
     return sendJson(res, 201, { memberId: member.id, name });
+  }
+  if (parts.length === 5 && parts[2] === 'couples' && parts[4] === 'switch' && req.method === 'POST') {
+    const couple = couples[String(parts[3]).toUpperCase()];
+    if (!couple || couple.kind === DOUBLE) throw new HttpError(404, 'Tenhle prostor neexistuje.');
+    const { memberId } = await readJson(req);
+    memberOf(couple, memberId);
+    const owner = store.memberships.owner(couple.code, memberId);
+    if (owner && owner !== req.user.id) throw new HttpError(409, 'Tahle osoba patří jinému účtu.');
+    store.memberships.unlink(req.user.id, couple.code);
+    req.memberships.delete(couple.code);
+    link(req, store, couple.code, memberId);
+    return sendJson(res, 200, { couple: publicSpace(couple, couples, store, req) });
   }
   if (parts.length === 5 && parts[2] === 'couples' && parts[4] === 'others-accept' && req.method === 'POST') {
     const couple = couples[String(parts[3]).toUpperCase()];
@@ -554,15 +567,15 @@ function claimWithKey(req, store, claim) {
   return true;
 }
 
-/** The account's couples and groups, and the double dates of its couples: [{ code, memberId }]. */
+/** The account's couples and groups, and the double dates of its couples: [{ code, memberId, kind }]. */
 function spacesOf(req, store) {
   const { couples } = store.data;
   const out = [];
   for (const [code, memberId] of req.memberships) {
     const space = Object.hasOwn(couples, code) ? couples[code] : null;
     if (!space?.members.some((m) => m.id === memberId)) continue;
-    out.push({ code, memberId });
-    for (const double of space.doubles ?? []) if (Object.hasOwn(couples, double)) out.push({ code: double, memberId });
+    out.push({ code, memberId, kind: kindOf(space) });
+    for (const double of space.doubles ?? []) if (Object.hasOwn(couples, double)) out.push({ code: double, memberId, kind: DOUBLE });
   }
   return out;
 }
