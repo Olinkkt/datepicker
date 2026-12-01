@@ -188,10 +188,6 @@ function draw(info, open) {
           action('Nápady', '+ swipy a plány', resetSpace('ideas')),
           action('Plány', 'navržená rande', resetSpace('plans')),
           action('Rozvrhy', 'týdny a dny', resetSpace('schedules')),
-          ctx.meId ? action('Úvodní dialog', 'ukázat znovu', async () => {
-            store.set(`${PREFIX}onboarded:${ctx.code}:${ctx.meId}`, null);
-            reloadTo();
-          }) : null,
           action('Všechno v prostoru', 'členové zůstanou', resetSpace('all'), { danger: true }),
         )
       : null,

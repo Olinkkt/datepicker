@@ -2172,72 +2172,6 @@ p.note {
   }
 }
 
-/* ------------------------------------------------------------ onboarding dialog */
-
-.onboarding {
-  width: min(720px, calc(100% - 32px));
-  max-width: none;
-  max-height: calc(100dvh - 32px);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 24px 80px rgb(40 10 20 / 28%);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.onboarding::backdrop {
-  background: rgb(27 21 23 / 50%);
-}
-
-/* the page behind does not scroll while the dialog is open */
-html:has(dialog.onboarding[open]) {
-  overflow: hidden;
-}
-
-.onboarding__content {
-  display: grid;
-  gap: 0.75rem;
-  padding: 1.5rem 1.25rem 0;
-}
-
-.onboarding__kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  color: var(--accent);
-  font-size: 0.875rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.onboarding__kicker .heart {
-  width: 16px;
-  height: 16px;
-}
-
-.onboarding h2 {
-  font-size: 1.5rem;
-  outline: none;
-}
-
-.onboarding .wk-body {
-  margin-top: 0.5rem;
-}
-
-/* "Uložit" stays in reach however long the week gets */
-.onboarding__actions {
-  position: sticky;
-  bottom: 0;
-  margin: 0 -1.25rem;
-  padding: 0.875rem 1.25rem max(0.875rem, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-
 /* ------------------------------------------------------------ agreed dates into a phone's calendar */
 
 .plan__cal {
@@ -2652,4 +2586,104 @@ html:has(dialog.match-dialog[open]) {
   .match-kicker .heart {
     animation: none;
   }
+}
+
+/* the first match asks for the usual week */
+
+.match-setup {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: color-mix(in oklab, var(--bg) 60%, var(--surface));
+  text-align: left;
+}
+
+.match-setup p {
+  margin: 0;
+}
+
+.match-setup__q {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.match-setup__chips {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.setup-chip {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--line));
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-out), border-color 150ms ease, background 150ms ease;
+}
+
+.setup-chip strong {
+  font-weight: 600;
+}
+
+.setup-chip span {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.setup-chip.is-quiet {
+  border-style: dashed;
+  border-color: var(--line);
+}
+
+.setup-chip:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .setup-chip:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+}
+
+.match-setup__curfew {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.5rem;
+}
+
+.match-setup__curfew > span {
+  margin-right: 0.25rem;
+}
+
+.curfew-chip {
+  min-height: 32px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.curfew-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
 }

@@ -488,7 +488,6 @@ function leaveCouple() {
   flushOnLeave();
   clearInterval(view.pollTimer);
   clearTimeout(view.saveTimer);
-  view.onboarding?.remove();
   view = null;
   toast(null);
 }
@@ -513,7 +512,6 @@ async function loadCouple(v) {
     applyCouple(couple);
     render();
     enterOnce();
-    setTimeout(() => view === v && maybeOnboard(), 350);
     v.pollTimer = setInterval(() => poll(v), POLL_MS);
   } catch (err) {
     if (view !== v) return;
@@ -649,7 +647,6 @@ async function chooseMe(memberId) {
   view.dayRows = null;
   render();
   enterOnce();
-  setTimeout(() => view === v && maybeOnboard(), 350);
 }
 
 // ---------------------------------------------------------------- who are you?
@@ -739,7 +736,6 @@ function renderDoubleWho() {
             const { couple } = await api(`/couples/${view.code}/couples`, { method: 'POST', body: { code, memberId: mine.id } });
             applyCouple(couple);
             render();
-            if (view.meId) loadAfterJoin();
           });
         },
       },
@@ -767,11 +763,6 @@ function renderDoubleWho() {
     );
   }
   mount(...parts);
-}
-
-function loadAfterJoin() {
-  const v = view;
-  setTimeout(() => view === v && maybeOnboard(), 350);
 }
 
 // ---------------------------------------------------------------- double dates (on a couple's page)
@@ -898,7 +889,6 @@ function renderCouple() {
     calendarCard(),
     kindOf(view.couple) === COUPLE ? doubleCard() : null,
   );
-  if (view.onboarding) drawOnboarding();
 }
 
 /** The invite stays while there is room: a couple until two, a group until eight, a double date until two couples. */
@@ -989,7 +979,7 @@ function checkRows(rows) {
 }
 
 function focusRow(uid) {
-  document.querySelector(`[data-row="${uid}"] input`)?.focus(); // also inside the onboarding dialog
+  document.querySelector(`[data-row="${uid}"] input`)?.focus();
 }
 
 /**
@@ -1073,7 +1063,7 @@ function notePlaceholder(kind) {
 /** The usual week as a dropdown: one line when closed, the typed times when open. */
 function weeklyCard() {
   const first = !view.schedule.weeklySet;
-  const open = view.onboarding ? false : (view.weeklyOpen ?? first);
+  const open = view.weeklyOpen ?? false; // the first match asks for the usual week in a tap; this is the detailed form
   if (open && !view.weeklyRows) startWeeklyEdit();
   return h(
     'section',
@@ -1186,7 +1176,7 @@ function finishWeekly() {
   });
 }
 
-function weeklyEditor({ inDialog = false } = {}) {
+function weeklyEditor() {
   if (!view.weeklyRows) startWeeklyEdit();
   const first = !view.schedule.weeklySet;
   const rows = view.weeklyRows;
@@ -1235,104 +1225,21 @@ function weeklyEditor({ inDialog = false } = {}) {
 
   return h(
     'div',
-    { class: 'wk-body', id: inDialog ? 'onboarding-body' : 'weekly-body' },
-    inDialog
-      ? null
-      : h(
-          'p',
-          { class: 'muted' },
-          'Napiš časy, kdy obvykle nemůžeš, třeba školu, práci nebo trénink. Platí to každý týden a jednotlivé dny pak změníš v kalendáři.',
-        ),
-    h('div', { class: 'wk-days' }, days),
-    curfewEditor(),
-    inDialog
-      ? h(
-          'div',
-          { class: 'actions onboarding__actions' },
-          h('button', { type: 'button', class: 'btn primary go', onclick: finishOnboarding }, rows.length ? 'Uložit' : 'Nemám pravidelný rozvrh'),
-          h('button', { type: 'button', class: 'link muted-link', onclick: () => closeOnboarding() }, 'Teď ne'),
-        )
-      : h(
-          'div',
-          { class: 'actions' },
-          h('button', { type: 'button', class: 'btn primary go', onclick: finishWeekly }, 'Hotovo'),
-          first && !rows.length ? h('button', { type: 'button', class: 'link', onclick: finishWeekly }, 'Nemám pravidelný rozvrh') : null,
-        ),
-  );
-}
-
-// ---------------------------------------------------------------- onboarding
-
-const onboardedKey = () => `onboarded:${view.code}:${view.meId}`;
-
-/** The first visit to a couple: a dialog asks for the usual week and the curfew (once; "Teď ne" counts). */
-function maybeOnboard() {
-  if (!view?.meId || !view.schedule || view.schedule.weeklySet || view.onboarding || storage.get(onboardedKey())) return;
-  startWeeklyEdit();
-  const dialog = h('dialog', { class: 'onboarding', 'aria-labelledby': 'onboarding-h' }, h('div', { id: 'onboarding-content', class: 'onboarding__content' }));
-  dialog.addEventListener('cancel', (e) => {
-    e.preventDefault(); // Esc: close with the animation, same as "Teď ne"
-    closeOnboarding();
-  });
-  document.body.append(dialog);
-  view.onboarding = dialog;
-  render(); // folds the card behind and draws the dialog
-  dialog.showModal();
-  dialog.querySelector('h2')?.focus();
-  animateDialog(dialog, true);
-}
-
-function drawOnboarding() {
-  const content = document.getElementById('onboarding-content');
-  if (!content) return;
-  content.replaceChildren();
-  append(content, [
-    h('p', { class: 'onboarding__kicker' }, heart(), 'Vítej v páru'),
-    h('h2', { id: 'onboarding-h', tabindex: -1 }, `Ahoj ${me().name}, jaký máš běžný týden?`),
+    { class: 'wk-body', id: 'weekly-body' },
     h(
       'p',
       { class: 'muted' },
-      `Napiš, kdy obvykle nemůžeš (škola, práce, trénink) a do kolika musíš být doma. Kalendář z toho pozná, kdy můžete ${everyone()}. Všechno půjde později změnit.`,
+      'Napiš časy, kdy obvykle nemůžeš, třeba školu, práci nebo trénink. Platí to každý týden a jednotlivé dny pak změníš v kalendáři.',
     ),
-    weeklyEditor({ inDialog: true }),
-  ]);
-}
-
-function finishOnboarding() {
-  view.weeklyRows = view.weeklyRows.filter((row) => row.from.trim() || row.to.trim() || row.note.trim());
-  const curfewOk = checkCurfew();
-  if (!checkRows(view.weeklyRows) || !curfewOk) {
-    drawOnboarding();
-    const bad = view.weeklyRows.find((row) => row.error);
-    if (bad) focusRow(bad.uid);
-    else document.querySelector('.onboarding .curfew input')?.focus();
-    return;
-  }
-  view.schedule.weekly = rangesFromRows(view.weeklyRows);
-  view.schedule.weeklySet = true;
-  scheduleSave();
-  const hint = others().length ? `V kalendáři teď vidíte, kdy můžete ${everyone()}.` : kindOf(view.couple) === COUPLE ? 'Teď pošli odkaz svému protějšku.' : 'Teď pošli odkaz ostatním.';
-  closeOnboarding(() => toast(`Uloženo. ${hint}`, 'saved', 3200));
-}
-
-function closeOnboarding(after) {
-  const v = view;
-  const dialog = v?.onboarding;
-  if (!dialog || v.onboardingClosing) return;
-  v.onboardingClosing = true;
-  storage.set(onboardedKey(), '1');
-  animateDialog(dialog, false).then(() => {
-    dialog.close();
-    dialog.remove();
-    if (view !== v) return;
-    v.onboarding = null;
-    v.onboardingClosing = false;
-    v.weeklyRows = null;
-    v.curfewDraft = null;
-    v.weeklyOpen = false; // the card stays folded; its header still asks for the week when it is not set
-    render();
-    after?.();
-  });
+    h('div', { class: 'wk-days' }, days),
+    curfewEditor(),
+    h(
+      'div',
+      { class: 'actions' },
+      h('button', { type: 'button', class: 'btn primary go', onclick: finishWeekly }, 'Hotovo'),
+      first && !rows.length ? h('button', { type: 'button', class: 'link', onclick: finishWeekly }, 'Nemám pravidelný rozvrh') : null,
+    ),
+  );
 }
 
 /** A modal enters from slightly below and smaller, centered (no trigger to grow from); the backdrop fades. */
@@ -2168,7 +2075,7 @@ function toneOf(idea) {
 function queueMatch(idea) {
   const v = view;
   const text = v.couple.members.length > 2 ? `Shoda! Většina chce: ${idea.text}` : `Shoda! Oba chcete: ${idea.text}`;
-  if (v.matchDialog || v.onboarding || activePlanFor(v.couple, idea.id, todayKey())) {
+  if (v.matchDialog || activePlanFor(v.couple, idea.id, todayKey())) {
     toast(text, 'match', 3500);
     return;
   }
@@ -2176,7 +2083,7 @@ function queueMatch(idea) {
   // let the swiped card fly off first
   setTimeout(() => {
     if (view !== v) return;
-    if (v.onboarding || document.querySelector('dialog[open]')) {
+    if (document.querySelector('dialog[open]')) {
       v.matchDialog = null;
       toast(text, 'match', 3500);
       return;
@@ -2187,7 +2094,7 @@ function queueMatch(idea) {
 
 function showMatch(idea) {
   const v = view;
-  const state = { idea, slots: suggestSlots(people(), { days: PLAN_DAYS, limit: 5, taken: takenDays() }), index: 0, busy: false };
+  const state = { idea, slots: matchSlots(), index: 0, busy: false, setup: !view.schedule?.weeklySet, curfew: null };
   const dialog = h('dialog', { class: 'match-dialog', 'aria-labelledby': 'match-h' });
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
@@ -2219,6 +2126,62 @@ function matchHearts() {
   );
 }
 
+const matchSlots = () => suggestSlots(people(), { days: PLAN_DAYS, limit: 5, taken: takenDays() });
+
+// The first match asks for the usual week in one tap, so the suggested time fits.
+const SETUPS = [
+  { id: 'school', label: 'Po škole', hint: 've všední dny od 15:00', busy: { from: 8 * 60, to: 15 * 60, note: 'škola' } },
+  { id: 'weekends', label: 'Víkendy', hint: 'jen sobota a neděle', busy: { from: 0, to: DAY_END, note: 'všední den' } },
+  { id: 'any', label: 'Kdykoliv', hint: 'nic pravidelného', busy: null },
+];
+const CURFEWS = [null, 21 * 60, 22 * 60, 23 * 60];
+
+function setupView(state) {
+  return [
+    h('div', { class: 'match-setup' },
+      h('p', { class: 'match-slot__label' }, 'Než najdu termín'),
+      h('p', { class: 'match-setup__q' }, 'Kdy obvykle můžeš?'),
+      h('div', { class: 'match-setup__chips' },
+        SETUPS.map((o) => h('button', { type: 'button', class: 'setup-chip', onclick: () => applySetup(o) }, h('strong', null, o.label), h('span', null, o.hint))),
+        h('button', { type: 'button', class: 'setup-chip is-quiet', onclick: setupExactly }, h('strong', null, 'Nastavit přesně'), h('span', null, 'časy po dnech')),
+      ),
+      h('div', { class: 'match-setup__curfew', role: 'group', 'aria-label': 'Večerka' },
+        h('span', { class: 'muted small' }, 'Doma musím být do'),
+        CURFEWS.map((c) =>
+          h('button', {
+            type: 'button',
+            class: 'curfew-chip',
+            'aria-pressed': String(state.curfew === c),
+            onclick: () => { state.curfew = c; drawMatch(); },
+          }, c === null ? 'Bez večerky' : formatTime(c)),
+        ),
+      ),
+    ),
+    h('div', { class: 'match-actions' }, h('button', { type: 'button', class: 'link', onclick: () => closeMatch() }, 'Později')),
+  ];
+}
+
+/** Save the tapped usual week, then show the suggestion it gives. */
+function applySetup(option) {
+  const m = view.matchDialog;
+  const weekly = option.busy ? [0, 1, 2, 3, 4].map((day) => ({ day, ...option.busy, kind: BUSY })) : [];
+  view.schedule.weekly = weekly;
+  view.schedule.curfew = { weekday: m.state.curfew, weekend: null };
+  view.schedule.weeklySet = true;
+  view.weeklyRows = null;
+  scheduleSave();
+  Object.assign(m.state, { setup: false, slots: matchSlots(), index: 0 });
+  refreshCalendar();
+  drawMatch();
+}
+
+/** The detailed weekly form; the match waits in "Shody". */
+async function setupExactly() {
+  await closeMatch();
+  openWeekly();
+  document.getElementById('weekly')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+}
+
 function drawMatch() {
   const m = view?.matchDialog;
   if (!m?.dialog) return;
@@ -2228,7 +2191,9 @@ function drawMatch() {
   const who = view.couple.members.length > 2 ? `Chce to ${joinNames(fans)}.` : `${Everyone()} to chcete.`;
 
   let body;
-  if (!slot) {
+  if (m.state.setup) {
+    body = setupView(m.state);
+  } else if (!slot) {
     body = [
       h('div', { class: 'match-slot is-empty' },
         h('p', { class: 'match-slot__label' }, 'Kdy na to?'),
@@ -2271,7 +2236,7 @@ function drawMatch() {
       body,
     ),
   ]);
-  m.dialog.querySelector('.match-propose, .btn.primary')?.focus();
+  if (!m.drawn || !m.dialog.contains(document.activeElement)) m.dialog.querySelector('.match-propose, .btn.primary, .setup-chip')?.focus();
   m.drawn = true;
 }
 
