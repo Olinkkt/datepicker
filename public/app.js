@@ -463,6 +463,8 @@ function openCouple(code) {
     weeklyOpen: null, // the usual-week dropdown; null = open only until the week is first set
     weeklyRows: null, // rows being typed in the weekly card
     dayRows: null, // { key, rows } being typed for one date's own times
+    tab: 'ideas', // the open tab at the bottom: the swipe deck first, every time the page opens
+    tabScroll: {}, // each tab's scroll position, kept while another tab is open
     pendingVotes: {}, // swipes not confirmed by the server yet, so a poll does not undo them
     lastSwipe: null, // the idea id the undo button takes back
     deckTop: null, // the card on top of the deck stays there even when new ideas arrive
@@ -880,15 +882,86 @@ function renderCouple() {
   // a date that has passed since the page was opened is not shown as the chosen day
   if (parseDateKey(view.selected) < startOfDay(new Date())) view.selected = dateKey(new Date());
   announcePlanChanges(); // the first time only notes what is there
+  const tabs = tabsOf();
+  if (!tabs.some((t) => t.id === view.tab)) view.tab = tabs[0].id;
+  const panels = {
+    ideas: [inviteOpen() ? inviteCard() : null, ideasCard()],
+    calendar: [weeklyCard(), calendarCard()],
+    double: [doubleCard()],
+  };
   mount(
     topbar(),
+    // a proposal waits for an answer whichever tab is open
     h('div', { id: 'prompts', class: 'prompts' }, promptCards()),
-    ideasCard(),
-    inviteOpen() ? inviteCard() : null,
-    weeklyCard(),
-    calendarCard(),
-    kindOf(view.couple) === COUPLE ? doubleCard() : null,
+    ...tabs.map((t) => h('div', { class: 'tab-panel', id: `tab-${t.id}`, 'data-tab': t.id, hidden: t.id !== view.tab }, panels[t.id])),
+    tabBar(tabs),
   );
+}
+
+// ---------------------------------------------------------------- tabs (the bar at the bottom, like an app)
+
+const TAB_ICONS = {
+  // a stack of cards with a heart: the swipe deck
+  ideas: '<rect x="6" y="3.5" width="12" height="16" rx="2.5"/><path d="M4 7.5v10a3 3 0 0 0 3 3h8"/><path d="M12 14.2s-2.6-1.6-2.6-3.3a1.5 1.5 0 0 1 2.6-1 1.5 1.5 0 0 1 2.6 1c0 1.7-2.6 3.3-2.6 3.3z"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/>',
+  // two hearts side by side: two couples
+  double: '<path d="M8.5 18s-5-3-5-6.6a2.8 2.8 0 0 1 5-1.7 2.8 2.8 0 0 1 5 1.7"/><path d="M15.5 20s-5-3-5-6.6a2.8 2.8 0 0 1 5-1.7 2.8 2.8 0 0 1 5 1.7c0 3.6-5 6.6-5 6.6z"/>',
+};
+
+function tabsOf() {
+  return [
+    { id: 'ideas', label: 'Nápady' },
+    { id: 'calendar', label: 'Kalendář' },
+    kindOf(view.couple) === COUPLE ? { id: 'double', label: 'Dvojité rande' } : null,
+  ].filter(Boolean);
+}
+
+function tabIcon(id) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'tabbar__icon');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = TAB_ICONS[id];
+  return svg;
+}
+
+function tabBar(tabs) {
+  return h(
+    'nav',
+    { class: 'tabbar', 'aria-label': 'Sekce' },
+    h(
+      'div',
+      { class: 'tabbar__inner' },
+      tabs.map((t) =>
+        h('button', {
+          type: 'button',
+          class: 'tabbar__tab',
+          'data-tab': t.id,
+          'aria-controls': `tab-${t.id}`,
+          'aria-current': t.id === view.tab ? 'page' : null,
+          onclick: () => showTab(t.id),
+        }, tabIcon(t.id), h('span', null, t.label)),
+      ),
+    ),
+  );
+}
+
+/** Switch to a tab. Each tab keeps its own scroll position; tapping the open tab again goes back to its top. */
+function showTab(id, { scroll = true } = {}) {
+  if (!view) return;
+  view.tabScroll ??= {};
+  if (id === view.tab) {
+    if (scroll) window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    return;
+  }
+  view.tabScroll[view.tab] = window.scrollY;
+  view.tab = id;
+  for (const panel of document.querySelectorAll('.tab-panel')) panel.hidden = panel.dataset.tab !== id;
+  for (const tab of document.querySelectorAll('.tabbar__tab')) {
+    if (tab.dataset.tab === id) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  if (scroll) window.scrollTo(0, view.tabScroll[id] ?? 0);
 }
 
 /** The invite stays while there is room: a couple until two, a group until eight, a double date until two couples. */
@@ -2178,6 +2251,7 @@ function applySetup(option) {
 /** The detailed weekly form; the match waits in "Shody". */
 async function setupExactly() {
   await closeMatch();
+  showTab('calendar', { scroll: false });
   openWeekly();
   document.getElementById('weekly')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
 }

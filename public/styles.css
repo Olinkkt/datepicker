@@ -522,6 +522,132 @@ label {
   font-size: 0.9375rem;
 }
 
+/* ------------------------------------------------------------ tabs: a bar at the bottom, like an app */
+
+:root {
+  --tabbar-h: 58px; /* the bar without the home indicator's strip under it */
+}
+
+/* a panel's cards sit in the page's own grid, as if the panel were not there */
+.tab-panel {
+  display: contents;
+}
+
+/* room under the last card for the bar (and the home indicator) */
+.app:has(> .tabbar) {
+  padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 1.5rem);
+}
+
+.tabbar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 15;
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  -webkit-backdrop-filter: saturate(1.6) blur(18px);
+  backdrop-filter: saturate(1.6) blur(18px);
+}
+
+.tabbar__inner {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  max-width: 34rem;
+  height: var(--tabbar-h);
+  margin: 0 auto;
+}
+
+.tabbar__tab {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 4px 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: color 150ms var(--ease-out);
+}
+
+.tabbar__tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabbar__icon {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--press) var(--ease-out);
+}
+
+.tabbar__tab[aria-current='page'] {
+  color: var(--accent);
+}
+
+/* the open tab's icon is filled, the others are outlines */
+.tabbar__tab[aria-current='page'] .tabbar__icon {
+  fill: var(--accent-soft);
+  stroke-width: 1.9;
+}
+
+.tabbar__tab:active .tabbar__icon {
+  transform: scale(0.88);
+}
+
+.tabbar__tab:focus-visible {
+  outline-offset: -4px;
+  border-radius: var(--r-md);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tabbar__tab:not([aria-current='page']):hover {
+    color: var(--ink);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabbar__tab:active .tabbar__icon {
+    transform: none;
+  }
+}
+
+/* the bar stays put while the page comes in */
+.app.is-entering > .tabbar {
+  animation: none;
+}
+
+/* on a phone the deck and its buttons fit between the header and the bar, so swiping needs no scrolling; the
+   tab already says "Nápady", so the kicker above the question goes */
+@media (max-width: 639px) {
+  .app:has(> .tabbar) .ideas-hero__kicker {
+    display: none;
+  }
+
+  .app:has(> .tabbar) .deck {
+    max-height: clamp(260px, calc(100svh - 471px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)), 440px);
+  }
+}
+
+/* messages and the dev menu sit above the bar */
+body:has(.tabbar) .toast,
+body:has(.tabbar) .dev-menu {
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 12px);
+}
+
 /* saved / not saved / a new match: one small message at the bottom of the screen */
 .toast {
   position: fixed;
