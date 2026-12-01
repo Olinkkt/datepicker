@@ -47,8 +47,8 @@ test('more than half decides: both of a couple, 3 of 4, 3 of 5', () => {
 
 test('a friend group has a name and room for 8', async () => {
   const names = ['Anna', 'Bára', 'Cyril', 'Dan', 'Eva', 'Filip', 'Gábina', 'Honza'];
-  const { code } = await group(names);
-  const c = (await api(`/api/couples/${code}`)).body.couple;
+  const { code, ids } = await group(names);
+  const c = (await api(`/api/couples/${code}`, 'GET', undefined, { as: ids[0] })).body.couple;
   assert.equal(c.kind, 'group');
   assert.equal(c.title, 'Holky z gymplu');
   assert.equal(c.members.length, 8);
@@ -109,7 +109,7 @@ test('a double date links two couples; each week stays in its own couple', async
   assert.deepEqual(d.members.map((m) => [m.name, m.pair]), [['Anna', 0], ['Tomáš', 0], ['Eva', 1], ['Petr', 1]]);
   assert.equal(d.pairs, 2);
   // the couples' own codes would open their private pages: a double date never shows them
-  const seen = JSON.stringify((await api(`/api/couples/${code}`)).body);
+  const seen = JSON.stringify([(await api(`/api/couples/${code}`, 'GET', undefined, { as: petr })).body, (await api(`/api/couples/${code}`)).body]);
   assert.ok(!seen.includes(a.couple.code) && !seen.includes(b.couple.code), 'no couple codes in a double date');
   assert.deepEqual(d.schedules[a.memberId].weekly.map((r) => r.note), ['škola'], "Anna's week comes from her couple");
 
@@ -119,8 +119,8 @@ test('a double date links two couples; each week stays in its own couple', async
 
   // a week saved from the double date lands in the couple
   await api(`/api/couples/${code}/members/${petr}/schedule`, 'PUT', { ...week, weekly: [{ day: 4, from: 1080, to: 1440, kind: 'busy', note: 'směna' }] });
-  assert.equal((await api(`/api/couples/${b.couple.code}`)).body.couple.schedules[petr].weekly[0].note, 'směna');
-  assert.deepEqual((await api(`/api/couples/${a.couple.code}`)).body.couple.doubles, [code], 'a couple lists its double dates');
+  assert.equal((await api(`/api/couples/${b.couple.code}`, 'GET', undefined, { as: petr })).body.couple.schedules[petr].weekly[0].note, 'směna');
+  assert.deepEqual((await api(`/api/couples/${a.couple.code}`, 'GET', undefined, { as: tomas })).body.couple.doubles, [code], 'a couple lists its double dates');
 
   // four people: three must want it, three must agree
   for (const who of [a.memberId, tomas, b.memberId]) await api(`/api/couples/${code}/members/${who}/votes/s07`, 'PUT', { vote: 'yes' });

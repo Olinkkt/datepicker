@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
 import { calendarFile } from './ics.js';
@@ -21,6 +21,7 @@ const CREATE_WINDOW_MS = 60 * 60_000;
 const MAX_CREATES = 30; // new couples, groups and double dates per address per hour
 const MAX_DOUBLES = 20; // double dates per couple
 const HSTS = 'max-age=15552000'; // 180 days
+const LINK_MS = 5 * 60_000; // how long a calendar file link works
 
 const MAX_WEEKLY = 100;
 const MAX_DAYS = 400;
@@ -381,9 +382,21 @@ async function handleApi(req, res, url, store, mayCreate = () => true) {
   if (!couple) throw new HttpError(404, 'Tenhle pár neexistuje. Zkontroluj kód nebo odkaz.');
   if (couple.kind === DOUBLE) syncDouble(couple, couples);
 
-  // GET /api/couples/:code
+  // GET /api/couples/:code: everything for its own people (their key); for anyone else only what joining needs
   if (parts.length === 3 && req.method === 'GET') {
-    return sendJson(res, 200, { couple: out(couple) });
+    return sendJson(res, 200, { couple: readerOf(req, couples, couple) ? out(couple) : preview(couple, couples) });
+  }
+
+  // POST /api/couples/:code/calendar-link  { memberId, planId? }: a calendar file link that works for a few minutes.
+  // A plain link can't carry the key, and the phone has to open the file itself to offer adding it.
+  if (parts.length === 4 && parts[3] === 'calendar-link' && req.method === 'POST') {
+    const body = await readJson(req);
+    actingMember(req, couples, couple, body.memberId);
+    const file = body.planId === undefined
+      ? `/api/couples/${couple.code}/calendar.ics`
+      : `/api/couples/${couple.code}/plans/${encodeURIComponent(String(body.planId))}/calendar.ics`;
+    const until = Date.now() + LINK_MS;
+    return sendJson(res, 200, { url: `${file.slice(1)}?until=${until}&sig=${signLink(file, until)}` });
   }
 
   // POST /api/couples/:code/members  { name }
@@ -502,6 +515,7 @@ async function handleApi(req, res, url, store, mayCreate = () => true) {
 
   // GET /api/couples/:code/calendar.ics: every agreed date night from today on, for a phone's calendar
   if (parts.length === 4 && parts[3] === 'calendar.ics' && req.method === 'GET') {
+    mayReadCalendar(req, url, couples, couple);
     ensureIdeas(couple);
     const agreed = couple.plans
       .filter((p) => p.status === ACCEPTED && p.date >= dayKeyFromNow(-1))
@@ -511,6 +525,7 @@ async function handleApi(req, res, url, store, mayCreate = () => true) {
 
   // GET /api/couples/:code/plans/:id/calendar.ics: one agreed date night (only agreed ones go to a calendar)
   if (parts.length === 6 && parts[3] === 'plans' && parts[5] === 'calendar.ics' && req.method === 'GET') {
+    mayReadCalendar(req, url, couples, couple);
     ensureIdeas(couple);
     const plan = couple.plans.find((p) => p.id === parts[4]);
     if (!plan) throw new HttpError(404, 'Tenhle plán už tu není.');
@@ -593,6 +608,52 @@ function actingMember(req, couples, space, id) {
   const ok = Boolean(stored) && typeof given === 'string' && timingSafeEqual(keyDigest(given), Buffer.from(stored, 'base64url'));
   if (!ok) throw new HttpError(403, 'Za tuhle osobu tohle zařízení jednat nemůže. Otevři tu svůj osobní odkaz.');
   return member;
+}
+
+/** Whoever's key the request carries, if it is one of this space's people (no key: null). */
+function readerOf(req, couples, space) {
+  const given = req.headers['x-member-key'];
+  if (typeof given !== 'string' || !given) return null;
+  const digest = keyDigest(given);
+  return space.members.find((m) => {
+    const stored = homeMember(couples, space, m)?.keyHash;
+    return Boolean(stored) && timingSafeEqual(digest, Buffer.from(stored, 'base64url'));
+  }) ?? null;
+}
+
+/**
+ * For someone with the link but no key: enough to join or say who they are (names, whether each has a key,
+ * whether there is room), none of the weeks, ideas, votes or plans.
+ */
+function preview(c, couples) {
+  const double = kindOf(c) === DOUBLE;
+  return {
+    code: c.code,
+    kind: c.kind,
+    title: c.title,
+    preview: true,
+    ...(double ? { pairs: c.links.length } : {}),
+    members: c.members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      claimed: Boolean(homeMember(couples, c, m)?.keyHash),
+      ...(double ? { pair: c.links.indexOf(m.from) } : {}),
+    })),
+  };
+}
+
+// Calendar file links are signed with a secret that lives only as long as the process: they last minutes anyway.
+const LINK_SECRET = randomBytes(32);
+const signLink = (pathname, until) => createHmac('sha256', LINK_SECRET).update(`${pathname}\n${until}`).digest('base64url');
+
+/** A calendar file goes to the space's own people: by their key, or by a fresh link one of them asked for. */
+function mayReadCalendar(req, url, couples, space) {
+  if (readerOf(req, couples, space)) return;
+  const until = Number(url.searchParams.get('until'));
+  const sig = String(url.searchParams.get('sig') ?? '');
+  const want = signLink(url.pathname, until);
+  const ok = Number.isFinite(until) && until > Date.now() && sig.length === want.length && timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+  if (!ok) throw new HttpError(403, 'Tenhle odkaz už neplatí. Otevři kalendář znovu z aplikace.');
 }
 
 /**

@@ -99,9 +99,9 @@ function memberHeaders(memberId, json) {
   return headers;
 }
 
-async function api(path, { method = 'GET', body } = {}) {
-  // who the request acts as: the memberId it sends, or the one in /members/:id/
-  const who = body?.memberId ?? path.match(/\/members\/([^/]+)\//)?.[1];
+async function api(path, { method = 'GET', body, as } = {}) {
+  // who the request acts or reads as: `as`, the memberId it sends, or the one in /members/:id/
+  const who = as ?? body?.memberId ?? path.match(/\/members\/([^/]+)\//)?.[1];
   const res = await fetch(`api${path}`, {
     method,
     headers: memberHeaders(who, Boolean(body)),
@@ -368,7 +368,7 @@ async function showMySpaces(holder) {
   const results = await Promise.all(
     joined.map(async ({ code, memberId }) => {
       try {
-        const { couple } = await api(`/couples/${code}`);
+        const { couple } = await api(`/couples/${code}`, { as: memberId });
         const me = couple.members.find((m) => m.id === memberId);
         return me ? { couple, me } : null;
       } catch (err) {
@@ -495,10 +495,21 @@ function leaveCouple() {
 
 async function loadCouple(v) {
   try {
-    const { couple } = await api(`/couples/${v.code}`);
+    let { couple } = await api(`/couples/${v.code}`, { as: v.meId });
     if (view !== v) return;
     await ensureKey(v, couple);
     if (view !== v) return;
+    if (couple.preview) {
+      // without a key only a preview comes. Read again as the person this device has a key for: the one it just
+      // took (an old member), or in a double date the device's person from their couple
+      const keyed = (m) => storage.get(`key:${m.id}`);
+      const known = v.meId && storage.get(`key:${v.meId}`) ? v.meId : kindOf(couple) === DOUBLE ? couple.members.find(keyed)?.id : null;
+      if (known) {
+        ({ couple } = await api(`/couples/${v.code}`, { as: known }));
+        if (view !== v) return;
+        if (!couple.preview) v.meId = known;
+      }
+    }
     applyCouple(couple);
     render();
     enterOnce();
@@ -533,7 +544,7 @@ async function ensureKey(v, couple) {
 function applyCouple(couple) {
   view.couple = couple;
   for (const [ideaId, vote] of Object.entries(view.pendingVotes ?? {})) setLocalVote(ideaId, vote);
-  if (!couple.members.some((m) => m.id === view.meId) || !storage.get(`key:${view.meId}`)) view.meId = null;
+  if (couple.preview || !couple.members.some((m) => m.id === view.meId) || !storage.get(`key:${view.meId}`)) view.meId = null;
   // Only this page edits my schedule, so keep local edits that are not saved yet.
   if (view.meId && (!view.schedule || (!view.dirty && !view.saving))) {
     view.schedule = normalizeSchedule(couple.schedules[view.meId]);
@@ -544,7 +555,7 @@ function applyCouple(couple) {
   // a double date doesn't say which couple you came from, so this device remembers it for "Zpět na váš pár"
   if (kindOf(couple) === COUPLE && view.meId) storage.set(`home:${view.meId}`, couple.code);
   // a double date knows its people from their couples: who this browser is there, it is here too
-  if (!view.meId && kindOf(couple) === DOUBLE) {
+  if (!view.meId && kindOf(couple) === DOUBLE && !couple.preview) {
     const known = couple.members.find((m) => storage.get(`key:${m.id}`));
     if (known) {
       view.meId = known.id;
@@ -557,8 +568,8 @@ function applyCouple(couple) {
 async function poll(v) {
   if (document.hidden || view !== v) return;
   try {
-    const { couple } = await api(`/couples/${v.code}`);
-    if (view !== v) return;
+    const { couple } = await api(`/couples/${v.code}`, { as: v.meId });
+    if (view !== v || (couple.preview && v.meId)) return;
     if (couple.members.length !== v.couple.members.length) v.needsRender = true;
     applyCouple(couple);
     const typing = Boolean(document.activeElement?.matches('input, select, textarea'));
@@ -607,18 +618,27 @@ function people() {
 }
 
 async function chooseMe(memberId) {
-  if (!storage.get(`key:${memberId}`)) {
-    // nobody has this person's key yet (they joined before keys existed): this device takes it
-    const v = view;
-    try {
+  const v = view;
+  let couple;
+  try {
+    if (!storage.get(`key:${memberId}`)) {
+      // nobody has this person's key yet (they joined before keys existed): this device takes it
       const { key } = await api(`/couples/${v.code}/members/${memberId}/key`, { method: 'POST', body: {} });
       storage.set(`key:${memberId}`, key);
-    } catch (err) {
-      toast(err.status === 409 ? 'Tohle jméno už používá jiné zařízení. Otevři tu svůj osobní odkaz (najdeš ho tam pod „Další zařízení“).' : err.message, 'error', 7000);
-      return;
     }
-    if (view !== v) return;
+    // what was shown so far was only a preview: now read everything as this person
+    ({ couple } = await api(`/couples/${v.code}`, { as: memberId }));
+  } catch (err) {
+    toast(err.status === 409 ? 'Tohle jméno už používá jiné zařízení. Otevři tu svůj osobní odkaz (najdeš ho tam pod „Další zařízení“).' : err.message, 'error', 7000);
+    return;
   }
+  if (view !== v) return;
+  if (couple.preview) {
+    storage.set(`key:${memberId}`, null); // the key here no longer works
+    toast('Klíč na tomhle zařízení neplatí. Otevři tu svůj osobní odkaz (najdeš ho pod „Další zařízení“).', 'error', 7000);
+    return;
+  }
+  view.couple = couple;
   view.meId = memberId;
   storage.set(`me:${view.code}`, memberId);
   if (kindOf(view.couple) === COUPLE) storage.set(`home:${memberId}`, view.code);
@@ -629,7 +649,6 @@ async function chooseMe(memberId) {
   view.dayRows = null;
   render();
   enterOnce();
-  const v = view;
   setTimeout(() => view === v && maybeOnboard(), 350);
 }
 
@@ -785,7 +804,7 @@ function doubleCard() {
   const list = codes.length
     ? h('ul', { class: 'double-list' }, codes.map((code) => {
         const label = h('span', null, `Dvojité rande · ${code}`);
-        api(`/couples/${code}`).then(({ couple }) => { label.textContent = spaceTitle(couple) || label.textContent; }).catch(() => {});
+        api(`/couples/${code}`, { as: view.meId }).then(({ couple }) => { label.textContent = spaceTitle(couple) || label.textContent; }).catch(() => {});
         return h('li', null, h('a', { class: 'best__item double-link', href: `#/p/${code}` }, label, h('span', { 'aria-hidden': 'true' }, '→')));
       }))
     : null;
@@ -2290,9 +2309,24 @@ function calendarExport() {
   const agreed = upcomingPlans().filter((p) => p.status === ACCEPTED).length;
   if (!agreed) return [];
   return [
-    h('a', { class: 'btn cal-export__btn', href: `api/couples/${view.code}/calendar.ics` }, calendarIcon(), 'Do kalendáře'),
+    h('a', { class: 'btn cal-export__btn', href: '#', onclick: (e) => openCalendarFile(e) }, calendarIcon(), 'Do kalendáře'),
     h('span', { class: 'muted small' }, 'Všechna domluvená rande'),
   ];
+}
+
+/**
+ * A calendar file is only for the couple's own people, and a plain link can't carry the key: ask for a link that
+ * works for a few minutes, then open it, so the phone offers to add the dates.
+ */
+async function openCalendarFile(e, planId) {
+  e.preventDefault();
+  try {
+    const body = { memberId: view.meId, ...(planId ? { planId } : {}) };
+    const { url } = await api(`/couples/${view.code}/calendar-link`, { method: 'POST', body });
+    location.href = url;
+  } catch (err) {
+    toast(err.message, 'error', 3500);
+  }
 }
 
 function calendarIcon() {
@@ -2314,7 +2348,7 @@ function calendarLinks(plan) {
   return h(
     'span',
     { class: 'plan__cal' },
-    h('a', { class: 'cal-link', href: `api/couples/${view.code}/plans/${encodeURIComponent(plan.id)}/calendar.ics` }, 'Do kalendáře'),
+    h('a', { class: 'cal-link', href: '#', onclick: (e) => openCalendarFile(e, plan.id) }, 'Do kalendáře'),
     h('a', { class: 'cal-link', href: googleCalendarUrl(plan), target: '_blank', rel: 'noopener noreferrer' }, 'Google'),
   );
 }

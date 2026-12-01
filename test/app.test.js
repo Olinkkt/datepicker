@@ -63,7 +63,7 @@ test('save and read back a schedule', async () => {
   const res = await api(`/api/couples/${couple.code}/members/${memberId}/schedule`, 'PUT', schedule);
   assert.equal(res.status, 200);
 
-  const saved = (await (await api(`/api/couples/${couple.code}`)).json()).couple.schedules[memberId];
+  const saved = (await (await api(`/api/couples/${couple.code}`, 'GET', undefined, { as: memberId })).json()).couple.schedules[memberId];
   assert.deepEqual(saved, {
     weekly: [{ day: 0, from: 480, to: 900, kind: 'busy', note: 'škola' }],
     days: {
@@ -143,7 +143,7 @@ test('only the person themselves can act as them: their key, never shown to othe
   assert.equal((await api(url, 'PUT', week)).status, 200, 'Anna with her own key');
 
   // what everyone with the code reads has no keys, only whether a person has one
-  const text = await (await api(`/api/couples/${couple.code}`)).text();
+  const text = await (await api(`/api/couples/${couple.code}`, 'GET', undefined, { as: memberId })).text();
   assert.ok(!text.includes(tomas.key) && !text.includes('keyHash'));
   assert.deepEqual(JSON.parse(text).couple.members.map((m) => m.claimed), [true, true]);
   // a key is handed out once: nobody can take Anna's over
@@ -170,4 +170,22 @@ test('one address can create only so much', async () => {
   } finally {
     other.close();
   }
+});
+
+test('without a member key, a couple shows only what joining needs', async () => {
+  const { couple, memberId } = await createCouple('Anna');
+  const week = { weekly: [{ day: 1, from: 480, to: 900, kind: 'busy', note: 'tajné' }], days: {}, weeklySet: true };
+  await api(`/api/couples/${couple.code}/members/${memberId}/schedule`, 'PUT', week);
+
+  for (const key of [undefined, 'guessed']) {
+    const res = await fetch(`${base}/api/couples/${couple.code}`, { headers: key ? { 'X-Member-Key': key } : {} });
+    const { couple: seen } = await res.json();
+    assert.equal(seen.preview, true);
+    assert.deepEqual(seen.members, [{ id: memberId, name: 'Anna', claimed: true }]);
+    for (const field of ['schedules', 'ideas', 'votes', 'plans', 'doubles']) assert.equal(seen[field], undefined, field);
+  }
+  // a stranger can still join while there is room, and then sees everything
+  const tomas = await (await api(`/api/couples/${couple.code}/members`, 'POST', { name: 'Tomáš' })).json();
+  assert.equal(tomas.couple.preview, undefined);
+  assert.equal(tomas.couple.schedules[memberId].weekly[0].note, 'tajné');
 });

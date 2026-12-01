@@ -27,7 +27,7 @@ async function pair() {
   return { code: a.couple.code, anna: a.memberId, tomas: b.memberId };
 }
 
-const couple = async (code) => (await api(`/api/couples/${code}`)).body.couple;
+const couple = async (code, as) => (await api(`/api/couples/${code}`, 'GET', undefined, { as })).body.couple;
 
 test('an added idea counts as its author\'s yes and comes first in the partner\'s deck', async () => {
   const { code, anna, tomas } = await pair();
@@ -35,7 +35,7 @@ test('an added idea counts as its author\'s yes and comes first in the partner\'
   assert.equal(added.status, 201);
   assert.equal(added.body.idea.text, 'Lodičky na Vltavě');
 
-  const c = await couple(code);
+  const c = await couple(code, anna);
   assert.equal(deckFor(c, tomas)[0].text, 'Lodičky na Vltavě');
   assert.ok(!deckFor(c, anna).some((i) => i.text === 'Lodičky na Vltavě'), 'nobody swipes on their own idea');
   assert.equal(deckFor(c, anna).length, STARTER_IDEAS.length);
@@ -48,12 +48,12 @@ test('both saying yes makes a match; a vote can be taken back', async () => {
   assert.equal((await vote(anna, 's03', 'yes')).status, 200);
   assert.equal((await vote(tomas, 's03', 'yes')).status, 200);
   assert.equal((await vote(tomas, 's05', 'no')).status, 200);
-  assert.deepEqual(matchesOf(await couple(code)).map((i) => i.id), ['s03']);
-  assert.ok(!deckFor(await couple(code), tomas).some((i) => i.id === 's05'));
+  assert.deepEqual(matchesOf(await couple(code, anna)).map((i) => i.id), ['s03']);
+  assert.ok(!deckFor(await couple(code, anna), tomas).some((i) => i.id === 's05'));
 
   assert.equal((await vote(tomas, 's03', null)).status, 200);
-  assert.deepEqual(matchesOf(await couple(code)), []);
-  assert.ok(deckFor(await couple(code), tomas).some((i) => i.id === 's03'), 'undone, so it is back in the deck');
+  assert.deepEqual(matchesOf(await couple(code, anna)), []);
+  assert.ok(deckFor(await couple(code, anna), tomas).some((i) => i.id === 's03'), 'undone, so it is back in the deck');
 });
 
 test('ideas and votes are checked', async () => {
@@ -114,7 +114,7 @@ test('a matched idea can be proposed for a date and the partner answers it', asy
   assert.equal((await answer(tomas, 'declined')).status, 409, 'answered once');
 
   assert.equal((await api(`/api/couples/${code}/plans/${plan.id}`, 'DELETE', { memberId: tomas })).status, 200);
-  assert.deepEqual((await couple(code)).plans, []);
+  assert.deepEqual((await couple(code, anna)).plans, []);
 });
 
 test('the partner can answer with another date', async () => {
@@ -132,12 +132,17 @@ test('agreed date nights export as calendar events; proposals do not', async () 
   const { code, anna, tomas } = await matched();
   const propose = (body) => api(`/api/couples/${code}/plans`, 'POST', body);
   const timed = (await propose({ memberId: anna, ideaId: 's03', date: dayKey(3), time: 1080 })).body.plan;
-  const raw = (path) => fetch(base + path).then(async (res) => ({ status: res.status, type: res.headers.get('content-type'), disposition: res.headers.get('content-disposition'), text: await res.text() }));
+  // a calendar file opens by a link one of the couple asks for: it works for a few minutes, without the key
+  const raw = async (planId) => {
+    const { url } = (await api(`/api/couples/${code}/calendar-link`, 'POST', { memberId: anna, ...(planId ? { planId } : {}) })).body;
+    const res = await fetch(`${base}/${url}`);
+    return { status: res.status, type: res.headers.get('content-type'), disposition: res.headers.get('content-disposition'), text: await res.text(), url };
+  };
 
-  assert.equal((await raw(`/api/couples/${code}/plans/${timed.id}/calendar.ics`)).status, 409, 'not agreed yet');
+  assert.equal((await raw(timed.id)).status, 409, 'not agreed yet');
   await api(`/api/couples/${code}/plans/${timed.id}`, 'PUT', { memberId: tomas, answer: 'accepted' });
 
-  const one = await raw(`/api/couples/${code}/plans/${timed.id}/calendar.ics`);
+  const one = await raw(timed.id);
   assert.equal(one.status, 200);
   assert.match(one.type, /^text\/calendar/);
   assert.match(one.disposition, new RegExp(`filename="rande-${dayKey(3)}\.ics"`));
@@ -154,10 +159,17 @@ test('agreed date nights export as calendar events; proposals do not', async () 
   await api(`/api/couples/${code}/plans/${allDay.id}`, 'PUT', { memberId: anna, answer: 'accepted' });
   await propose({ memberId: anna, ideaId: 's03', date: dayKey(8) });
 
-  const all = await raw(`/api/couples/${code}/calendar.ics`);
+  const all = await raw();
   assert.equal(all.text.match(/BEGIN:VEVENT/g).length, 2);
   assert.ok(all.text.includes(`DTSTART;VALUE=DATE:${dayKey(5).replaceAll('-', '')}`));
   assert.ok(!all.text.includes(dayKey(8).replaceAll('-', '')), 'the proposal is not in it');
+
+  // without a key or a fresh signed link, no calendar file
+  assert.equal((await fetch(`${base}/api/couples/${code}/calendar.ics`)).status, 403);
+  assert.equal((await fetch(`${base}/${all.url.replace(/sig=./, 'sig=x')}`)).status, 403, 'a changed signature');
+  assert.equal((await fetch(`${base}/${all.url.replace('calendar.ics', `plans/${allDay.id}/calendar.ics`)}`)).status, 403, 'signed for another file');
+  assert.equal((await fetch(`${base}/${all.url.replace(/until=\d+/, 'until=99999999999999')}`)).status, 403, 'a longer time');
+  assert.equal((await api(`/api/couples/${code}/calendar-link`, 'POST', { memberId: anna }, { key: 'guessed' })).status, 403);
 });
 
 test('long Czech titles are folded without breaking a letter and read back the same', async () => {
