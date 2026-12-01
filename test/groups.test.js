@@ -129,6 +129,15 @@ test('a double date links two couples; each week stays in its own couple', async
   const done = await api(`/api/couples/${code}/plans/${plan.id}`, 'PUT', { memberId: tomas, answer: 'accepted' });
   assert.equal(done.body.plan.status, 'accepted');
   assert.equal(done.body.couple.schedules[petr].weekly[0].note, 'směna', 'answers carry the schedules too');
+
+  // one double date at a time: leaving it frees the couple, and the last couple out ends it
+  assert.equal((await api('/api/couples', 'POST', { kind: 'double', from: a.couple.code, memberId: a.memberId })).status, 409, 'one at a time');
+  assert.equal((await api(`/api/couples/${code}/couples`, 'DELETE', { memberId: petr })).status, 200);
+  assert.deepEqual((await api(`/api/couples/${b.couple.code}`, 'GET', undefined, { as: petr })).body.couple.doubles, [], 'the couple that left is free');
+  assert.equal((await api(`/api/couples/${code}`, 'GET', undefined, { as: tomas })).body.couple.pairs, 1);
+  assert.equal((await api(`/api/couples/${code}/couples`, 'DELETE', { memberId: tomas })).status, 200);
+  assert.equal((await api(`/api/couples/${code}`)).status, 404, 'the last couple out ends it');
+  assert.equal((await api('/api/couples', 'POST', { kind: 'double', from: a.couple.code, memberId: a.memberId })).status, 201, 'then a new one can start');
 });
 
 test('plans made before groups keep their answers', async () => {

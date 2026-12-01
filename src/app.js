@@ -20,7 +20,7 @@ const MAX_NOTE = 140;
 const KEEP_PAST_DAYS = 30;
 const CREATE_WINDOW_MS = 60 * 60_000;
 const MAX_CREATES = 30; // new couples, groups and double dates per address per hour
-const MAX_DOUBLES = 20; // double dates per couple
+const MAX_DOUBLES = 1; // one double date at a time; leave it to start another
 const HSTS = 'max-age=15552000'; // 180 days
 const LINK_MS = 5 * 60_000; // how long a calendar file link works
 
@@ -453,6 +453,20 @@ async function handleApi(req, res, url, store, mayCreate = () => true) {
     return sendJson(res, 200, { couple: out(couple) });
   }
 
+  // DELETE /api/couples/:code/couples  { memberId }: one's couple leaves the double date; the last one out ends it
+  if (parts.length === 4 && parts[3] === 'couples' && req.method === 'DELETE') {
+    if (couple.kind !== DOUBLE) throw new HttpError(404, 'Nenalezeno.');
+    const body = await readJson(req);
+    const member = actingMember(req, couples, couple, body.memberId);
+    const home = couples[member.from];
+    couple.links = couple.links.filter((c) => c !== member.from);
+    if (home) home.doubles = (home.doubles ?? []).filter((c) => c !== couple.code);
+    if (couple.links.length) syncDouble(couple, couples);
+    else delete couples[couple.code];
+    store.save();
+    return sendJson(res, 200, { left: true });
+  }
+
   // PUT /api/couples/:code/members/:id/schedule  { slots, weekly, notes }
   if (parts.length === 6 && parts[3] === 'members' && parts[5] === 'schedule' && req.method === 'PUT') {
     const member = actingMember(req, couples, couple, parts[4]);
@@ -835,7 +849,7 @@ function cleanTitle(value) {
 }
 
 function roomForDouble(couple) {
-  if ((couple.doubles ?? []).length >= MAX_DOUBLES) throw new HttpError(409, `Jeden pár může mít nejvýš ${MAX_DOUBLES} dvojitých rande.`);
+  if ((couple.doubles ?? []).length >= MAX_DOUBLES) throw new HttpError(409, 'Už máte jedno dvojité rande. Nejdřív ho ukončete.');
 }
 
 /** A couple remembers its double dates, so its page can list them. */

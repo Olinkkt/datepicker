@@ -806,9 +806,37 @@ function doubleCard() {
     h('h2', { id: 'double-h' }, 'Dvojité rande'),
     h('p', { class: 'muted' }, 'Naplánujte něco s jiným párem: kalendář ukáže dny, kdy můžete všichni čtyři, a nápady i rande si odhlasujete společně.'),
     list,
-    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: startDouble }, 'Vytvořit dvojité rande')),
-    joinForm,
+    // one double date at a time: while there is one, it can only be ended
+    codes.length
+      ? h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: (e) => leaveDouble(e, codes[0]) }, 'Ukončit dvojité rande'))
+      : [h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: startDouble }, 'Vytvořit dvojité rande')), joinForm],
   );
+}
+
+/** Ending takes two taps: the first asks, the second leaves. */
+async function leaveDouble(e, code) {
+  const button = e.currentTarget;
+  if (!button.dataset.sure) {
+    button.dataset.sure = '1';
+    button.textContent = 'Opravdu ukončit? Klepni znovu';
+    setTimeout(() => {
+      if (!button.isConnected) return;
+      delete button.dataset.sure;
+      button.textContent = 'Ukončit dvojité rande';
+    }, 4000);
+    return;
+  }
+  button.disabled = true;
+  try {
+    await api(`/couples/${code}/couples`, { method: 'DELETE', body: { memberId: view.meId } });
+    view.couple.doubles = (view.couple.doubles ?? []).filter((c) => c !== code);
+    if (view.doubleInvite === code) view.doubleInvite = null;
+    render();
+    toast('Dvojité rande je ukončené', 'saved', 2000);
+  } catch (err) {
+    toast(err.message, 'error', 3500);
+    button.disabled = false;
+  }
 }
 
 async function startDouble(e) {
