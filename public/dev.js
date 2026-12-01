@@ -158,6 +158,10 @@ function draw(info, open) {
     inSpace
       ? el('div', { class: 'dev-section' },
           el('p', { class: 'dev-label' }, 'Testování'),
+          ctx.meId
+            ? el('button', { type: 'button', class: 'dev-row dev-action', onclick: () => { setOpen(false); ctx.switchMe(); } },
+                el('span', {}, 'Přepnout osobu'), el('span', { class: 'dev-value' }, 'vybrat, kdo jsi'))
+            : null,
           ctx.canAddMember
             ? action('Přidat testovacího partnera', 'člen „Test“', async () => {
                 const { name } = await devApi(`/couples/${ctx.code}/test-member`, {});

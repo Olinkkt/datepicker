@@ -575,10 +575,33 @@ label {
   }
 }
 
-.who-menu__name {
-  padding: 0.5rem 0.75rem 0.375rem;
-  color: var(--muted);
-  font-size: 0.875rem;
+.who-menu__head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem 0.75rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.who-menu__head strong {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.who-avatar.is-big {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  font-size: 1.125rem;
+  cursor: default;
 }
 
 .who-menu__item {

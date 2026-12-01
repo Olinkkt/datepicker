@@ -838,21 +838,27 @@ function topbar() {
   );
 }
 
-/** Who this device is: a small initial in the corner; tapping it opens the two things you can do about it. */
+/** Who this device is: a small initial in the corner; tapping it shows your name and the link for your other devices. */
 function whoMenu(mine) {
   const menu = h(
     'div',
-    { id: 'who-menu', class: 'who-menu', popover: 'auto', role: 'menu', 'aria-label': `Jsi ${mine.name}` },
-    h('p', { class: 'who-menu__name' }, 'Jsi ', h('strong', null, mine.name)),
-    h('button', { type: 'button', role: 'menuitem', class: 'who-menu__item', onclick: () => { menu.hidePopover(); copyPersonalLink(); } },
+    { id: 'who-menu', class: 'who-menu', popover: 'auto', 'aria-label': mine.name },
+    h('div', { class: 'who-menu__head' }, h('span', { class: 'who-avatar is-big', 'aria-hidden': 'true' }, initial(mine.name)), h('strong', null, mine.name)),
+    h('button', { type: 'button', class: 'who-menu__item', onclick: () => { menu.hidePopover(); copyPersonalLink(); } },
       h('span', null, 'Další zařízení'), h('span', { class: 'small muted' }, 'Zkopíruje tvůj osobní odkaz')),
-    h('button', { type: 'button', role: 'menuitem', class: 'who-menu__item', onclick: () => { menu.hidePopover(); storage.set(`me:${view.code}`, null); view.meId = null; render(); } },
-      h('span', null, 'Přepnout'), h('span', { class: 'small muted' }, 'Jsem někdo jiný z vás')),
   );
   return [
-    h('button', { type: 'button', class: 'who-avatar', popovertarget: 'who-menu', 'aria-label': `Jsi ${mine.name}. Možnosti` }, initial(mine.name)),
+    h('button', { type: 'button', class: 'who-avatar', popovertarget: 'who-menu', 'aria-label': `${mine.name}: možnosti` }, initial(mine.name)),
     menu,
   ];
+}
+
+/** Forget who this device is, to pick someone else (only from the dev menu: in real use you are always yourself). */
+function switchMe() {
+  if (!view) return;
+  storage.set(`me:${view.code}`, null);
+  view.meId = null;
+  render();
 }
 
 const initial = (name) => [...name.trim()][0]?.toLocaleUpperCase('cs') ?? '?';
@@ -2899,6 +2905,7 @@ function devContext() {
     name: view?.couple && view.meId ? me()?.name ?? null : null,
     members: view?.couple?.members.length ?? 0,
     canAddMember: Boolean(view?.couple && inviteOpen() && kindOf(view.couple) !== DOUBLE),
+    switchMe,
     toast,
   };
 }
