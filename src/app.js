@@ -257,13 +257,15 @@ spaceApi.add('POST', 'calendar-link', async ({ req, res, couple }) => {
 
 // POST /api/couples/:code/members  { name }
 spaceApi.add('POST', 'members', async ({ req, res, store, couple, out }) => {
+  // the body first: from here on nothing waits, so no other join can slip in between the checks and the adding
+  const body = await readJson(req);
   if (couple.kind === DOUBLE) throw new HttpError(409, 'Do dvojitého rande se přidává celý pár, ne jednotlivci.');
   const max = MAX_MEMBERS[kindOf(couple)];
   if (couple.members.length >= max) {
     throw new HttpError(409, kindOf(couple) === GROUP ? `Skupina už je plná (${max} lidí).` : 'Tenhle pár už má oba členy.');
   }
-  if (req.memberships.has(couple.code)) throw new HttpError(409, 'Už tu jsi.');
-  const body = await readJson(req);
+  // asked again, not req.memberships: that was read when the request came, maybe before another join of this account
+  if (store.memberships.of(req.user.id).some((m) => m.code === couple.code)) throw new HttpError(409, 'Už tu jsi.');
   const { member } = addMember(couple, body.name ?? req.user.name);
   settlePlans(couple);
   store.save();

@@ -164,3 +164,39 @@ test('plans made before groups keep their answers', async () => {
     app.close();
   }
 });
+
+/** Sends the headers now and the JSON body a moment later, so several requests are open at once. */
+function slowPost(path, body, cookie) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const req = http.request(base + path, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
+    }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.flushHeaders();
+    setTimeout(() => req.end(data), 100);
+  });
+}
+
+test('people joining at the same time never overfill a couple', async () => {
+  const { body } = await api('/api/couples', 'POST', { name: 'Anna' });
+  const cookies = await Promise.all([1, 2, 3].map(() => signup(base)));
+  const statuses = await Promise.all(cookies.map((c, i) => slowPost(`/api/couples/${body.couple.code}/members`, { name: `J${i}` }, c)));
+  assert.deepEqual(statuses.toSorted(), [201, 409, 409]);
+  const after = await api(`/api/couples/${body.couple.code}`, 'GET', undefined, { as: body.memberId });
+  assert.equal(after.body.couple.members.length, 2);
+});
+
+test('one account joining twice at once becomes one person, with nobody left unclaimed', async () => {
+  const { code, ids } = await group(['Eva']);
+  const cookie = await signup(base);
+  const statuses = await Promise.all(['Dup A', 'Dup B'].map((name) => slowPost(`/api/couples/${code}/members`, { name }, cookie)));
+  assert.deepEqual(statuses.toSorted(), [201, 409]);
+  const after = await api(`/api/couples/${code}`, 'GET', undefined, { as: ids[0] });
+  assert.equal(after.body.couple.members.length, 2);
+  assert.ok(after.body.couple.members.every((m) => m.claimed));
+});
