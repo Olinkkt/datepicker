@@ -2,7 +2,8 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp, createStore } from '../src/app.js';
-import { call, keys } from './helpers.js';
+import { createHash } from 'node:crypto';
+import { call, cookies, signup } from './helpers.js';
 
 let server;
 let base;
@@ -130,30 +131,61 @@ test('serves the app at the root with a strict CSP', async () => {
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
 });
 
-test('only the person themselves can act as them: their key, never shown to others', async () => {
+test('only the person themselves can act as them: their account, and a person belongs to one account', async () => {
   const { couple, memberId } = await createCouple('Anna');
   const tomas = await (await api(`/api/couples/${couple.code}/members`, 'POST', { name: 'Tomáš' })).json();
   const url = `/api/couples/${couple.code}/members/${memberId}/schedule`;
   const week = { weekly: [], days: {}, weeklySet: true };
 
-  // the partner, or anyone else with the code, can't rewrite Anna's week
-  assert.equal((await api(url, 'PUT', week, { key: tomas.key })).status, 403);
+  // the partner, or anyone else signed in, can't rewrite Anna's week; without an account nothing works
+  assert.equal((await api(url, 'PUT', week, { as: tomas.memberId })).status, 403);
+  assert.equal((await api(url, 'PUT', week, { stranger: true })).status, 403);
   const bare = await fetch(base + url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(week) });
-  assert.equal(bare.status, 403);
-  assert.equal((await api(url, 'PUT', week)).status, 200, 'Anna with her own key');
+  assert.equal(bare.status, 401);
+  assert.equal((await api(url, 'PUT', week)).status, 200, 'Anna herself');
 
-  // what everyone with the code reads has no keys, only whether a person has one
-  const text = await (await api(`/api/couples/${couple.code}`, 'GET', undefined, { as: memberId })).text();
-  assert.ok(!text.includes(tomas.key) && !text.includes('keyHash'));
-  assert.deepEqual(JSON.parse(text).couple.members.map((m) => m.claimed), [true, true]);
-  // a key is handed out once: nobody can take Anna's over
-  assert.equal((await api(`/api/couples/${couple.code}/members/${memberId}/key`, 'POST', {})).status, 409);
+  // the space says who the reader is, and whether each person has an account
+  const seen = await (await api(`/api/couples/${couple.code}`, 'GET', undefined, { as: memberId })).json();
+  assert.equal(seen.couple.me, memberId);
+  assert.ok(!JSON.stringify(seen).includes('keyHash'));
+  assert.deepEqual(seen.couple.members.map((m) => m.claimed), [true, true]);
+  // nobody can take Anna over, and Anna can't join her own couple twice
+  assert.equal((await api(`/api/couples/${couple.code}/members/${memberId}/claim`, 'POST', {}, { stranger: true })).status, 409);
+  assert.equal((await api(`/api/couples/${couple.code}/members`, 'POST', { name: 'Anna 2' }, { as: memberId })).status, 409);
+});
+
+test('an account lists its spaces; people from before accounts are claimed with their old key', async () => {
+  const store = await createStore(null);
+  store.data.couples.OLDK2345 = {
+    code: 'OLDK2345',
+    members: [{ id: 'a', name: 'A', keyHash: createHash('sha256').update('klic-a').digest('base64url') }],
+    schedules: {}, ideas: [], votes: {}, plans: [],
+  };
+  const other = http.createServer(createApp(store));
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${other.address().port}`;
+    const cookie = await signup(url, 'A');
+    const me = () => call(url, '/api/me', 'GET', undefined, { cookie }).then((r) => r.json());
+    assert.deepEqual((await me()).spaces, []);
+    const claim = (key) => call(url, '/api/me/claim', 'POST', { claims: [{ code: 'OLDK2345', memberId: 'a', key }] }, { cookie }).then((r) => r.json());
+    assert.equal((await claim('spatny')).claimed, 0, 'a wrong key');
+    assert.equal((await claim('klic-a')).claimed, 1);
+    assert.deepEqual((await me()).spaces, [{ code: 'OLDK2345', memberId: 'a' }]);
+    assert.equal((await me()).user.name, 'A');
+    // and nobody else can claim A any more
+    const someone = await signup(url, 'B');
+    const again = await call(url, '/api/me/claim', 'POST', { claims: [{ code: 'OLDK2345', memberId: 'a', key: 'klic-a' }] }, { cookie: someone });
+    assert.equal((await again.json()).claimed, 0);
+  } finally {
+    other.close();
+  }
 });
 
 test('JSON endpoints take only JSON', async () => {
   const { couple, memberId } = await createCouple();
   const res = await fetch(`${base}/api/couples/${couple.code}/members/${memberId}/schedule`, {
-    method: 'PUT', headers: { 'Content-Type': 'text/plain', 'X-Member-Key': keys.get(memberId) }, body: '{}',
+    method: 'PUT', headers: { 'Content-Type': 'text/plain', Cookie: cookies.get(memberId) }, body: '{}',
   });
   assert.equal(res.status, 415);
 });
@@ -172,19 +204,18 @@ test('one address can create only so much', async () => {
   }
 });
 
-test('without a member key, a couple shows only what joining needs', async () => {
+test('to someone who is not one of its people, a couple shows only what joining needs', async () => {
   const { couple, memberId } = await createCouple('Anna');
   const week = { weekly: [{ day: 1, from: 480, to: 900, kind: 'busy', note: 'tajné' }], days: {}, weeklySet: true };
   await api(`/api/couples/${couple.code}/members/${memberId}/schedule`, 'PUT', week);
 
-  for (const key of [undefined, 'guessed']) {
-    const res = await fetch(`${base}/api/couples/${couple.code}`, { headers: key ? { 'X-Member-Key': key } : {} });
-    const { couple: seen } = await res.json();
-    assert.equal(seen.preview, true);
-    assert.deepEqual(seen.members, [{ id: memberId, name: 'Anna', claimed: true }]);
-    for (const field of ['schedules', 'ideas', 'votes', 'plans', 'doubles']) assert.equal(seen[field], undefined, field);
-  }
-  // a stranger can still join while there is room, and then sees everything
+  const { couple: seen } = await (await api(`/api/couples/${couple.code}`, 'GET', undefined, { stranger: true })).json();
+  assert.equal(seen.preview, true);
+  assert.equal(seen.me, null);
+  assert.deepEqual(seen.members, [{ id: memberId, name: 'Anna', claimed: true }]);
+  for (const field of ['schedules', 'ideas', 'votes', 'plans', 'doubles']) assert.equal(seen[field], undefined, field);
+  assert.equal((await fetch(`${base}/api/couples/${couple.code}`)).status, 401, 'nothing at all without an account');
+  // someone signed in can still join while there is room, and then sees everything
   const tomas = await (await api(`/api/couples/${couple.code}/members`, 'POST', { name: 'Tomáš' })).json();
   assert.equal(tomas.couple.preview, undefined);
   assert.equal(tomas.couple.schedules[memberId].weekly[0].note, 'tajné');

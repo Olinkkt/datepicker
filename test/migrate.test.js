@@ -41,19 +41,35 @@ test('dates that only repeat the usual week get no entry of their own', () => {
   assert.equal(migrateSchedule({ weekly: {}, slots: {}, notes: {} }).weeklySet, false);
 });
 
-test('the store converts an old data file once and keeps the original next to it', async () => {
+test('an empty database takes in the old JSON file once, converted, and leaves the file as it was', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'datepicker-'));
   try {
-    const file = path.join(dir, 'db.json');
+    const json = path.join(dir, 'db.json');
+    const db = path.join(dir, 'datepicker.db');
     const before = JSON.stringify({ couples: { ABCD2345: { code: 'ABCD2345', members: [{ id: 'm1', name: 'Anna' }], schedules: { m1: OLD } } } });
-    await writeFile(file, before);
+    await writeFile(json, before);
 
-    const store = await createStore(file);
+    const store = await createStore(db, { importFrom: json });
     assert.deepEqual(store.data.couples.ABCD2345.schedules.m1, migrateSchedule(OLD));
-    assert.equal(await readFile(path.join(dir, 'db.before-calendar.json'), 'utf8'), before);
-    const saved = JSON.parse(await readFile(file, 'utf8'));
-    assert.deepEqual(saved.couples.ABCD2345.schedules.m1, migrateSchedule(OLD));
     await store.close();
+    assert.equal(await readFile(json, 'utf8'), before, 'the old file stays as a backup');
+
+    // opened again, it reads the database; a changed JSON file no longer matters
+    await writeFile(json, JSON.stringify({ couples: {} }));
+    const again = await createStore(db, { importFrom: json });
+    assert.deepEqual(Object.keys(again.data.couples), ['ABCD2345']);
+    assert.deepEqual(again.data.couples.ABCD2345.schedules.m1, migrateSchedule(OLD));
+    // a change saved and a space removed are there after a restart
+    again.data.couples.ABCD2345.title = 'Nový';
+    again.data.couples.WXYZ2345 = { code: 'WXYZ2345', members: [], schedules: {} };
+    again.save();
+    delete again.data.couples.WXYZ2345;
+    again.save();
+    await again.close();
+    const third = await createStore(db);
+    assert.deepEqual(Object.keys(third.data.couples), ['ABCD2345']);
+    assert.equal(third.data.couples.ABCD2345.title, 'Nový');
+    await third.close();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

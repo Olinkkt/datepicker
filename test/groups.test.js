@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp, createStore } from '../src/app.js';
-import { call } from './helpers.js';
+import { call, signup } from './helpers.js';
 import { matchesOf, needed, planStatusFor } from '../public/ideas.js';
 
 let server;
@@ -102,7 +102,7 @@ test('a double date links two couples; each week stays in its own couple', async
   assert.deepEqual(made.body.couple.members.map((m) => m.name), ['Anna', 'Tomáš']);
 
   assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: a.couple.code, memberId: tomas })).status, 409, 'already in');
-  assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: b.couple.code, memberId: b.memberId }, { key: 'guessed' })).status, 403, 'joined only by its own people');
+  assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: b.couple.code, memberId: b.memberId }, { stranger: true })).status, 403, 'joined only by its own people');
   const linked = await api(`/api/couples/${code}/couples`, 'POST', { code: b.couple.code.toLowerCase(), memberId: b.memberId });
   assert.equal(linked.status, 200);
   const d = linked.body.couple;
@@ -155,9 +155,10 @@ test('plans made before groups keep their answers', async () => {
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   try {
     const old = `http://127.0.0.1:${app.address().port}`;
-    // people from before keys existed take theirs on first use
-    const { key } = await (await call(old, '/api/couples/OLDC2345/members/b/key', 'POST', {})).json();
-    const res = await call(old, '/api/couples/OLDC2345/plans/p1', 'PUT', { memberId: 'b', answer: 'accepted' }, { key });
+    // people from before keys existed have no key: an account just claims them
+    const cookie = await signup(old, 'B');
+    assert.equal((await call(old, '/api/couples/OLDC2345/members/b/claim', 'POST', {}, { cookie })).status, 200);
+    const res = await call(old, '/api/couples/OLDC2345/plans/p1', 'PUT', { memberId: 'b', answer: 'accepted' }, { cookie });
     assert.equal((await res.json()).plan.status, 'accepted');
   } finally {
     app.close();

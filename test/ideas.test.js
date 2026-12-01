@@ -132,7 +132,7 @@ test('agreed date nights export as calendar events; proposals do not', async () 
   const { code, anna, tomas } = await matched();
   const propose = (body) => api(`/api/couples/${code}/plans`, 'POST', body);
   const timed = (await propose({ memberId: anna, ideaId: 's03', date: dayKey(3), time: 1080 })).body.plan;
-  // a calendar file opens by a link one of the couple asks for: it works for a few minutes, without the key
+  // a calendar file opens by a link one of the couple asks for: it works for a few minutes, without the cookie
   const raw = async (planId) => {
     const { url } = (await api(`/api/couples/${code}/calendar-link`, 'POST', { memberId: anna, ...(planId ? { planId } : {}) })).body;
     const res = await fetch(`${base}/${url}`);
@@ -164,12 +164,13 @@ test('agreed date nights export as calendar events; proposals do not', async () 
   assert.ok(all.text.includes(`DTSTART;VALUE=DATE:${dayKey(5).replaceAll('-', '')}`));
   assert.ok(!all.text.includes(dayKey(8).replaceAll('-', '')), 'the proposal is not in it');
 
-  // without a key or a fresh signed link, no calendar file
-  assert.equal((await fetch(`${base}/api/couples/${code}/calendar.ics`)).status, 403);
+  // without an account or a fresh signed link, no calendar file
+  assert.equal((await fetch(`${base}/api/couples/${code}/calendar.ics`)).status, 401);
+  assert.equal((await api(`/api/couples/${code}/calendar.ics`, 'GET', undefined, { stranger: true })).status, 403, 'someone else');
   assert.equal((await fetch(`${base}/${all.url.replace(/sig=./, 'sig=x')}`)).status, 403, 'a changed signature');
   assert.equal((await fetch(`${base}/${all.url.replace('calendar.ics', `plans/${allDay.id}/calendar.ics`)}`)).status, 403, 'signed for another file');
   assert.equal((await fetch(`${base}/${all.url.replace(/until=\d+/, 'until=99999999999999')}`)).status, 403, 'a longer time');
-  assert.equal((await api(`/api/couples/${code}/calendar-link`, 'POST', { memberId: anna }, { key: 'guessed' })).status, 403);
+  assert.equal((await api(`/api/couples/${code}/calendar-link`, 'POST', { memberId: anna }, { stranger: true })).status, 403);
 });
 
 test('long Czech titles are folded without breaking a letter and read back the same', async () => {

@@ -13,7 +13,7 @@
     <title>Kebábkův date picker</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 1 24 24'%3E%3Cpath fill='%23c8375a' d='M12 21s-8.5-5.3-8.5-11.4A4.9 4.9 0 0 1 12 6.6a4.9 4.9 0 0 1 8.5 3c0 6.1-8.5 11.4-8.5 11.4z'/%3E%3C/svg%3E" />
     <style>
-      /* Everything this page needs is in this one response: nothing else is loaded before the password. */
+      /* Everything this page needs is in this one response: nothing else is loaded before logging in. */
       :root {
         color-scheme: light;
         --bg: #faf6f3;
@@ -84,6 +84,11 @@
       button:disabled { opacity: 0.6; cursor: progress; }
       @media (hover: hover) and (pointer: fine) { button:not(:disabled):hover { filter: brightness(1.06); } }
       .error { min-height: 1.5em; color: var(--error); font-size: 0.9375rem; }
+      .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); }
+      .tabs button { min-height: 36px; border: 0; background: transparent; color: var(--muted); }
+      .tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+      .hint { color: var(--muted); font-size: 0.875rem; margin-top: -0.375rem; }
+      [hidden] { display: none !important; }
       @media (prefers-reduced-motion: reduce) {
         form { animation: fade-in 200ms ease both; }
         @keyframes fade-in { from { opacity: 0; } }
@@ -92,13 +97,24 @@
     </style>
   </head>
   <body>
-    <form id="login" method="post" action="/login">
+    <form id="login" novalidate>
       <svg viewBox="0 1 24 24" aria-hidden="true"><path d="M12 21s-8.5-5.3-8.5-11.4A4.9 4.9 0 0 1 12 6.6a4.9 4.9 0 0 1 8.5 3c0 6.1-8.5 11.4-8.5 11.4z" /></svg>
       <h1>Kebábkův date picker</h1>
-      <p class="muted">Tahle stránka je jen pro nás. Zadej heslo.</p>
+      <p class="muted" id="lead">Tahle stránka je jen pro nás. Přihlas se.</p>
+      <div class="tabs" role="tablist" aria-label="Přihlášení nebo registrace">
+        <button type="button" role="tab" id="tab-login" aria-selected="true">Přihlásit se</button>
+        <button type="button" role="tab" id="tab-signup" aria-selected="false">Nový účet</button>
+      </div>
+      <label for="name" class="signup" hidden>Jak ti říkají?</label>
+      <input id="name" name="name" class="signup" maxlength="40" autocomplete="given-name" placeholder="Třeba Anna" hidden />
+      <label for="username">Přihlašovací jméno</label>
+      <input id="username" name="username" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus />
+      <p class="hint signup" hidden>Malá písmena bez diakritiky, čísla, tečka nebo pomlčka.</p>
       <label for="password">Heslo</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />
-      <button type="submit">Vstoupit →</button>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <label for="invite" class="signup" hidden>Kód pozvánky</label>
+      <input id="invite" name="invite" class="signup" autocomplete="off" autocapitalize="none" spellcheck="false" hidden />
+      <button type="submit" id="submit">Přihlásit se →</button>
       <p class="error" id="login-error" role="alert"></p>
     </form>
     <script>
@@ -106,16 +122,34 @@
       (() => {
         const form = document.getElementById('login');
         const error = document.getElementById('login-error');
-        const button = form.querySelector('button');
+        const button = document.getElementById('submit');
+        const tabs = { login: document.getElementById('tab-login'), signup: document.getElementById('tab-signup') };
+        let mode = 'login';
+        const setMode = (next) => {
+          mode = next;
+          for (const [name, tab] of Object.entries(tabs)) tab.setAttribute('aria-selected', String(name === mode));
+          for (const el of form.querySelectorAll('.signup')) el.hidden = mode !== 'signup';
+          form.password.autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+          button.textContent = mode === 'signup' ? 'Vytvořit účet →' : 'Přihlásit se →';
+          document.getElementById('lead').textContent = mode === 'signup'
+            ? 'Kód pozvánky ti dá ten, kdo tě sem pozval.'
+            : 'Tahle stránka je jen pro nás. Přihlas se.';
+          error.textContent = '';
+          (mode === 'signup' ? form.name : form.username).focus();
+        };
+        tabs.login.addEventListener('click', () => setMode('login'));
+        tabs.signup.addEventListener('click', () => setMode('signup'));
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
           button.disabled = true;
           error.textContent = '';
+          const body = { username: form.username.value, password: form.password.value };
+          if (mode === 'signup') Object.assign(body, { name: form.name.value, invite: form.invite.value });
           try {
-            const res = await fetch('/login', {
+            const res = await fetch(mode === 'signup' ? '/api/register' : '/api/login', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-              body: JSON.stringify({ password: form.password.value }),
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
             });
             if (res.ok) {
               location.reload();
@@ -123,7 +157,6 @@
             }
             const data = await res.json().catch(() => ({}));
             error.textContent = data.error || 'Něco se pokazilo. Zkus to prosím znovu.';
-            form.password.select();
             if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
               form.animate(
                 [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(0)' }],
