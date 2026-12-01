@@ -1411,16 +1411,11 @@ p.note {
 /* the day's five choices: three short ones on top, the two longer ones under them, all the same width per row */
 .day__editor .segmented {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .day__editor .segmented button {
-  grid-column: span 2;
   padding: 0 0.25rem;
-}
-
-.day__editor .segmented button:nth-child(n + 4) {
-  grid-column: span 3;
 }
 
 .segmented button[aria-pressed='true'] {

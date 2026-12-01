@@ -1,7 +1,7 @@
 import {
   BUSY, CUSTOM, DAY_END, DAY_START, FREE, MAYBE,
   addDays, curfewOn, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, ownRangesOn, parseDateKey,
-  pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, suggestSlots, weekday, weeklyRanges,
+  pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, suggestSlots, weekday,
 } from './planner.js';
 import {
   ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, answersOf, deckFor, matchesOf, needed, plansOf, plansOn,
@@ -17,12 +17,11 @@ const MONTHS = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'če
 const MONTHS_SHORT = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
 const MY_KIND = { [FREE]: 'můžu', [BUSY]: 'nemůžu', [MAYBE]: 'záleží' };
 const THEIR_KIND = { [FREE]: 'může', [BUSY]: 'nemůže', [MAYBE]: 'záleží' };
+// tapping the pressed one again goes back to the usual week; custom times live behind a link
 const DAY_MODES = [
-  { mode: null, label: 'Jako obvykle' },
   { mode: FREE, label: 'Můžu' },
   { mode: BUSY, label: 'Nemůžu' },
   { mode: MAYBE, label: 'Záleží' },
-  { mode: CUSTOM, label: 'Vlastní časy' },
 ];
 const POLL_MS = 10_000;
 const SAVE_DELAY_MS = 700;
@@ -1621,14 +1620,16 @@ function daySummary() {
     out.push(h('p', { class: 'result maybe' }, `Záleží na: ${plan.best.dependsOn.map((x) => x.name).join(', ')} · ${timeRange(plan.best.from, plan.best.to)}`));
     for (const d of plan.best.dependsOn.filter((x) => x.note)) out.push(h('p', { class: 'note' }, `${d.name}: „${d.note}“`));
   }
+  // the per-person lines only add something when someone is not simply free
+  const ranges = everyone.map((p) => rangesOn(p.schedule, date));
+  if (plan.best?.status === FREE && ranges.every((rs) => rs.every((r) => r.kind === FREE))) return out;
   out.push(
     h(
       'ul',
       { class: 'people' },
-      everyone.map((p) => {
-        const ranges = rangesOn(p.schedule, date);
+      everyone.map((p, i) => {
         const words = p.isMe ? MY_KIND : THEIR_KIND;
-        const text = ranges.length ? ranges.map((r) => rangeText(r, words)).join(', ') : p.isMe ? 'můžu celý den' : 'může celý den';
+        const text = ranges[i].length ? ranges[i].map((r) => rangeText(r, words)).join(', ') : p.isMe ? 'můžu celý den' : 'může celý den';
         return h('li', null, h('b', null, p.isMe ? `${p.name} (ty)` : p.name), `: ${text}`);
       }),
     ),
@@ -1640,11 +1641,10 @@ function dayEditor(date) {
   const key = dateKey(date);
   const entry = view.schedule.days[key] ?? null;
   const mode = entry?.mode ?? null;
-  const usual = weeklyRanges(view.schedule, weekday(date));
 
   const body = [];
   if (mode === null) {
-    body.push(h('p', { class: 'muted small' }, usual.length ? `Podle běžného týdne: ${usual.map((r) => rangeText(r)).join(', ')}.` : 'Podle běžného týdne máš celý den volno.'));
+    body.push(h('button', { type: 'button', class: 'link', onclick: () => setDayMode(key, CUSTOM) }, '+ Nastavit časy'));
   } else if (mode === BUSY || mode === MAYBE) {
     body.push(
       h(
@@ -1700,6 +1700,7 @@ function dayEditor(date) {
       h('p', { class: 'muted small' }, rows.length
         ? '„Můžu“ znamená, že ten den můžeš jen v tyhle časy.'
         : 'Bez časů to znamená, že máš celý den volno.'),
+      h('button', { type: 'button', class: 'link', onclick: () => setDayMode(key, null) }, 'Zrušit vlastní časy'),
     );
   }
 
@@ -1710,7 +1711,7 @@ function dayEditor(date) {
     h(
       'div',
       { class: 'segmented', role: 'group', 'aria-labelledby': 'day-mode-label' },
-      DAY_MODES.map((m) => h('button', { type: 'button', 'aria-pressed': String(mode === m.mode), onclick: () => setDayMode(key, m.mode) }, m.label)),
+      DAY_MODES.map((m) => h('button', { type: 'button', 'aria-pressed': String(mode === m.mode), onclick: () => setDayMode(key, mode === m.mode ? null : m.mode) }, m.label)),
     ),
     body,
   );
