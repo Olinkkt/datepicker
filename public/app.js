@@ -923,7 +923,7 @@ function renderCouple() {
   if (!tabs.some((t) => t.id === view.tab)) view.tab = tabs[0].id;
   const panels = {
     ideas: [inviteOpen() ? inviteCard() : null, ideasCard(), ideaCards()],
-    calendar: [weeklyCard(), calendarCard()],
+    calendar: calendarCards(),
     double: [doubleCard()],
   };
   mount(
@@ -1436,30 +1436,27 @@ function curfewEditor() {
 
 // ---------------------------------------------------------------- the calendar
 
+/** The month and its legend; the chosen day, the planned dates and the best days are cards of their own below. */
 function calendarCard() {
   return h(
     'section',
-    { class: 'card calendar', id: 'calendar', 'aria-labelledby': 'calendar-h' },
-    h('div', { class: 'card-head' }, h('h2', { id: 'calendar-h' }, 'Kalendář'), periodNav()),
-    h(
-      'div',
-      { class: 'cal-layout' },
-      h(
-        'div',
-        { class: 'cal-main' },
-        legend(),
-        h('div', { id: 'cal-grid' }, calendarGrid()),
-        h('div', { id: 'cal-export', class: 'cal-export' }, calendarExport()),
-      ),
-      h(
-        'div',
-        { class: 'cal-side' },
-        dayPanel(),
-        h('div', { id: 'plans', class: 'plans' }, plansList()),
-        h('div', { id: 'best-days', class: 'best-days' }, bestDays()),
-      ),
-    ),
+    { class: 'card calendar', id: 'calendar', 'aria-label': 'Kalendář' },
+    periodNav(),
+    h('div', { id: 'cal-grid' }, calendarGrid()),
+    legend(),
+    h('div', { id: 'cal-export', class: 'cal-export' }, calendarExport()),
   );
+}
+
+/** The Kalendář tab, one card per thing: the month, the chosen day, planned dates, best days, then the usual week. */
+function calendarCards() {
+  return [
+    calendarCard(),
+    dayPanel(),
+    h('section', { id: 'plans', class: 'card plans' }, plansList()),
+    h('section', { id: 'best-days', class: 'card best-days' }, bestDays()),
+    weeklyCard(),
+  ];
 }
 
 /** Redraw what the schedules decide (the month, the best days, the chosen day's summary), never a field. */
@@ -1477,9 +1474,10 @@ const together = () => view.couple.members.length > 1;
 
 function periodLabel(first, last) {
   const [a, b] = [MONTHS[first.getMonth()], MONTHS[last.getMonth()]];
-  if (first.getFullYear() !== last.getFullYear()) return `${capitalize(a)} ${first.getFullYear()} – ${b} ${last.getFullYear()}`;
+  // the year once, at the end, so it fits one line on a phone ("Listopad – leden 2027"): the weeks shown never go
+  // back before this one, so the first month's year is plain from the grid
   if (a === b) return `${capitalize(a)} ${first.getFullYear()}`;
-  return `${capitalize(a)} – ${b} ${first.getFullYear()}`;
+  return `${capitalize(a)} – ${b} ${last.getFullYear()}`;
 }
 
 function periodNav() {
@@ -1569,7 +1567,7 @@ function selectDay(key) {
 function bestDays() {
   const list = findBestDays(people(), { days: PLAN_DAYS, limit: 3 });
   return [
-    h('h3', null, together() ? 'Nejlepší dny' : 'Kdy máš volno'),
+    h('h2', null, together() ? 'Nejlepší dny' : 'Kdy máš volno'),
     list.length
       ? h(
           'ol',
@@ -1583,11 +1581,8 @@ function bestDays() {
                 { type: 'button', class: `best__item ${d.status}`, onclick: () => selectDay(dateKey(d.date)) },
                 h('span', { class: 'best__date' }, dayTitle(d.date)),
                 h('span', { class: 'best__time' }, `${timeRange(d.from, d.to)} · ${durationLabel(d.to - d.from)}`),
-                h(
-                  'span',
-                  { class: `badge ${d.status}` },
-                  d.status === FREE ? (together() ? `${Everyone()} můžete` : 'Volno') : `Záleží na: ${d.dependsOn.map((x) => x.name).join(', ')}`,
-                ),
+                // every day here is free unless it says otherwise, so only "depends" gets a label
+                d.status === FREE ? null : h('span', { class: `badge ${d.status}` }, `Záleží na: ${d.dependsOn.map((x) => x.name).join(', ')}`),
               ),
             ),
           ),
@@ -1601,9 +1596,9 @@ function bestDays() {
 function dayPanel() {
   const date = parseDateKey(view.selected);
   return h(
-    'div',
-    { class: `day${takeFlag('dayFresh') ? ' is-fresh' : ''}`, id: 'day' },
-    h('h3', null, dayTitle(date), h('span', { class: 'chip' }, relativeDay(date))),
+    'section',
+    { class: `card day${takeFlag('dayFresh') ? ' is-fresh' : ''}`, id: 'day' },
+    h('h2', null, dayTitle(date), h('span', { class: 'chip' }, relativeDay(date))),
     h('div', { id: 'day-summary', class: 'day__summary' }, daySummary()),
     dayEditor(date),
     dayPlanner(date),
@@ -2641,7 +2636,7 @@ function plansList() {
   const list = upcomingPlans();
   if (!list.length) return [];
   return [
-    h('h3', null, 'Naplánovaná rande'),
+    h('h2', null, 'Naplánovaná rande'),
     h('ul', { class: 'plans-list' }, list.map(planItem)),
   ];
 }

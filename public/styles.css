@@ -1110,53 +1110,38 @@ p.note {
 
 /* ------------------------------------------------------------ the calendar */
 
-.cal-layout {
-  display: grid;
-  gap: 1.25rem;
-}
-
-.cal-main,
-.cal-side {
-  display: grid;
-  gap: 1rem;
-  align-content: start;
-  min-width: 0;
-}
-
-@media (min-width: 960px) {
-  .cal-layout {
-    grid-template-columns: minmax(0, 1.3fr) minmax(340px, 1fr);
-    gap: 2rem;
-    align-items: start;
-  }
-
-  .cal-side .day {
-    padding-top: 0;
-    border-top: 0;
-  }
-}
-
 .month-nav {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.5rem;
 }
 
 .month-nav__label {
-  min-width: 9rem;
+  flex: 1;
+  min-width: 0;
   text-align: center;
+  font-family: var(--display);
+  font-size: 1.125rem;
   font-weight: 500;
+  letter-spacing: -0.015em;
 }
 
+/* a quiet key under the month */
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.375rem 1rem;
+  justify-content: center;
+  gap: 0.25rem 0.875rem;
   margin: 0;
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+}
+
+.calendar > .legend {
+  margin-top: 0.875rem;
 }
 
 .legend li {
@@ -1342,11 +1327,9 @@ p.note {
 .day {
   display: grid;
   gap: 0.75rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
 }
 
-.day h3 {
+.day h2 {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -1395,9 +1378,8 @@ p.note {
 .day__editor {
   display: grid;
   gap: 0.625rem;
-  padding: 1rem;
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--cell) 55%, var(--surface));
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
 }
 
 .label {
@@ -1424,6 +1406,21 @@ p.note {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+}
+
+/* the day's five choices: three short ones on top, the two longer ones under them, all the same width per row */
+.day__editor .segmented {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.day__editor .segmented button {
+  grid-column: span 2;
+  padding: 0 0.25rem;
+}
+
+.day__editor .segmented button:nth-child(n + 4) {
+  grid-column: span 3;
 }
 
 .segmented button[aria-pressed='true'] {
