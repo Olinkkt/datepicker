@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp, createStore } from '../src/app.js';
+import { call } from './helpers.js';
 import { STARTER_IDEAS, deckFor, matchesOf } from '../public/ideas.js';
 
 let server;
@@ -15,8 +16,8 @@ before(async () => {
 
 after(() => server.close());
 
-const api = async (path, method = 'GET', body) => {
-  const res = await fetch(base + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+const api = async (path, method = 'GET', body, options) => {
+  const res = await call(base, path, method, body, options);
   return { status: res.status, body: await res.json() };
 };
 

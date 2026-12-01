@@ -91,10 +91,20 @@ function enterOnce() {
   enterTimer = setTimeout(() => app.classList.remove('is-entering'), 800);
 }
 
+/** Headers for a request made as someone: their secret key proves it's them (see "member keys" in src/app.js). */
+function memberHeaders(memberId, json) {
+  const headers = json ? { 'Content-Type': 'application/json' } : {};
+  const key = memberId ? storage.get(`key:${memberId}`) : null;
+  if (key) headers['X-Member-Key'] = key;
+  return headers;
+}
+
 async function api(path, { method = 'GET', body } = {}) {
+  // who the request acts as: the memberId it sends, or the one in /members/:id/
+  const who = body?.memberId ?? path.match(/\/members\/([^/]+)\//)?.[1];
   const res = await fetch(`api${path}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: memberHeaders(who, Boolean(body)),
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -221,7 +231,14 @@ async function submitting(form, errorEl, action) {
 
 function route() {
   leaveCouple();
-  const match = location.hash.match(/^#\/p\/([A-Za-z0-9]+)/);
+  const match = location.hash.match(/^#\/p\/([A-Za-z0-9]+)(?:\/klic\/([\w-]+)\/([\w-]+))?/);
+  if (match?.[2]) {
+    // a personal link from another device: remember who this is, then drop the key from the address bar
+    const code = match[1].toUpperCase();
+    storage.set(`me:${code}`, match[2]);
+    storage.set(`key:${match[2]}`, match[3]);
+    history.replaceState(null, '', `${location.pathname}${location.search}#/p/${code}`);
+  }
   if (match) openCouple(match[1].toUpperCase());
   else renderLanding();
 }
@@ -261,7 +278,8 @@ function renderLanding() {
         submitting(createForm, createError, async () => {
           const group = createForm.kind.value === GROUP;
           const body = { name: createForm.name.value, ...(group ? { kind: GROUP, title: createForm.title.value } : {}) };
-          const { couple, memberId } = await api('/couples', { method: 'POST', body });
+          const { couple, memberId, key } = await api('/couples', { method: 'POST', body });
+          storage.set(`key:${memberId}`, key);
           storage.set(`me:${couple.code}`, memberId);
           location.hash = `#/p/${couple.code}`;
         });
@@ -479,6 +497,8 @@ async function loadCouple(v) {
   try {
     const { couple } = await api(`/couples/${v.code}`);
     if (view !== v) return;
+    await ensureKey(v, couple);
+    if (view !== v) return;
     applyCouple(couple);
     render();
     enterOnce();
@@ -490,10 +510,30 @@ async function loadCouple(v) {
   }
 }
 
+/**
+ * This browser remembers who it is, but acts as them only with their key. Someone who joined before keys existed
+ * takes theirs now; if another device already took it, this one has to be told who it is again (a personal link).
+ */
+async function ensureKey(v, couple) {
+  const id = v.meId;
+  if (!id || storage.get(`key:${id}`)) return;
+  const mine = couple.members.find((m) => m.id === id);
+  if (mine && !mine.claimed) {
+    try {
+      const { key } = await api(`/couples/${v.code}/members/${id}/key`, { method: 'POST', body: {} });
+      storage.set(`key:${id}`, key);
+      return;
+    } catch {
+      /* someone else took it first */
+    }
+  }
+  v.meId = null;
+}
+
 function applyCouple(couple) {
   view.couple = couple;
   for (const [ideaId, vote] of Object.entries(view.pendingVotes ?? {})) setLocalVote(ideaId, vote);
-  if (!couple.members.some((m) => m.id === view.meId)) view.meId = null;
+  if (!couple.members.some((m) => m.id === view.meId) || !storage.get(`key:${view.meId}`)) view.meId = null;
   // Only this page edits my schedule, so keep local edits that are not saved yet.
   if (view.meId && (!view.schedule || (!view.dirty && !view.saving))) {
     view.schedule = normalizeSchedule(couple.schedules[view.meId]);
@@ -503,7 +543,7 @@ function applyCouple(couple) {
   if (kindOf(couple) === COUPLE) storage.set('last-couple', couple.code);
   // a double date knows its people from their couples: who this browser is there, it is here too
   if (!view.meId && kindOf(couple) === DOUBLE) {
-    const known = couple.members.find((m) => storage.get(`me:${m.from}`) === m.id);
+    const known = couple.members.find((m) => storage.get(`key:${m.id}`));
     if (known) {
       view.meId = known.id;
       storage.set(`me:${couple.code}`, known.id);
@@ -564,7 +604,19 @@ function people() {
   }));
 }
 
-function chooseMe(memberId) {
+async function chooseMe(memberId) {
+  if (!storage.get(`key:${memberId}`)) {
+    // nobody has this person's key yet (they joined before keys existed): this device takes it
+    const v = view;
+    try {
+      const { key } = await api(`/couples/${v.code}/members/${memberId}/key`, { method: 'POST', body: {} });
+      storage.set(`key:${memberId}`, key);
+    } catch (err) {
+      toast(err.status === 409 ? 'Tohle jméno už používá jiné zařízení. Otevři tu svůj osobní odkaz (najdeš ho tam pod „Další zařízení“).' : err.message, 'error', 7000);
+      return;
+    }
+    if (view !== v) return;
+  }
   view.meId = memberId;
   storage.set(`me:${view.code}`, memberId);
   view.schedule = normalizeSchedule(view.couple.schedules[memberId]);
@@ -609,7 +661,8 @@ function renderWho() {
       onsubmit: (e) => {
         e.preventDefault();
         submitting(form, error, async () => {
-          const { couple, memberId } = await api(`/couples/${view.code}/members`, { method: 'POST', body: { name: form.name.value } });
+          const { couple, memberId, key } = await api(`/couples/${view.code}/members`, { method: 'POST', body: { name: form.name.value } });
+          storage.set(`key:${memberId}`, key);
           applyCouple(couple);
           chooseMe(memberId);
         });
@@ -656,7 +709,12 @@ function renderDoubleWho() {
         onsubmit: (e) => {
           e.preventDefault();
           submitting(form, error, async () => {
-            const { couple } = await api(`/couples/${view.code}/couples`, { method: 'POST', body: { code: form.code.value } });
+            // the couple joins as one of its people who uses this device
+            const code = form.code.value.trim().toUpperCase();
+            const { couple: own } = await api(`/couples/${encodeURIComponent(code)}`);
+            const mine = own.members.find((m) => storage.get(`key:${m.id}`));
+            if (!mine) throw new Error('Na tomhle zařízení ve vašem páru nejsi. Otevři tenhle odkaz tam, kde máte svůj pár.');
+            const { couple } = await api(`/couples/${view.code}/couples`, { method: 'POST', body: { code, memberId: mine.id } });
             applyCouple(couple);
             render();
             if (view.meId) loadAfterJoin();
@@ -708,7 +766,7 @@ function doubleCard() {
         submitting(joinForm, error, async () => {
           const raw = joinForm.code.value.trim();
           const target = (raw.match(/#\/p\/([A-Za-z0-9]+)/)?.[1] ?? raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-          await api(`/couples/${target}/couples`, { method: 'POST', body: { code: view.code } });
+          await api(`/couples/${target}/couples`, { method: 'POST', body: { code: view.code, memberId: view.meId } });
           storage.set(`me:${target}`, view.meId);
           location.hash = `#/p/${target}`;
         });
@@ -742,7 +800,7 @@ async function startDouble(e) {
   const button = e.currentTarget;
   button.disabled = true;
   try {
-    const { couple } = await api('/couples', { method: 'POST', body: { kind: DOUBLE, from: view.code } });
+    const { couple } = await api('/couples', { method: 'POST', body: { kind: DOUBLE, from: view.code, memberId: view.meId } });
     storage.set(`me:${couple.code}`, view.meId);
     location.hash = `#/p/${couple.code}`;
   } catch (err) {
@@ -765,10 +823,31 @@ function topbar() {
           'div',
           { class: 'whoami' },
           h('span', null, 'Jsi ', h('strong', null, mine.name)),
+          h('button', { class: 'link', type: 'button', onclick: copyPersonalLink }, 'Další zařízení'),
           h('button', { class: 'link', type: 'button', onclick: () => { storage.set(`me:${view.code}`, null); view.meId = null; render(); } }, 'Přepnout'),
         )
       : null,
   );
+}
+
+/** A link that makes another device of yours act as you: it carries your key, so it is only for you. */
+async function copyPersonalLink() {
+  const key = storage.get(`key:${view.meId}`);
+  if (!key) return;
+  const link = `${location.origin}${location.pathname}#/p/${view.code}/klic/${view.meId}/${key}`;
+  try {
+    await navigator.clipboard.writeText(link);
+  } catch {
+    // no clipboard API (plain http): the old way, through a hidden field
+    const field = h('textarea', { readonly: true });
+    field.value = link;
+    Object.assign(field.style, { position: 'fixed', opacity: '0', pointerEvents: 'none' });
+    document.body.append(field);
+    field.select();
+    document.execCommand('copy');
+    field.remove();
+  }
+  toast('Tvůj osobní odkaz je zkopírovaný. Otevři ho na svém dalším zařízení a nikomu ho neposílej.', '', 6000);
 }
 
 function spaceHeading() {
@@ -2454,7 +2533,7 @@ function flushOnLeave() {
   fetch(`api/couples/${v.code}/members/${v.meId}/schedule`, {
     method: 'PUT',
     keepalive: true,
-    headers: { 'Content-Type': 'application/json' },
+    headers: memberHeaders(v.meId, true),
     body: JSON.stringify(v.schedule),
   }).then((res) => {
     if (res.ok && !v.saving) {

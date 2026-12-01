@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
 import { calendarFile } from './ics.js';
@@ -272,8 +272,7 @@ async function handleApi(req, res, url, store) {
   const { couples } = store.data;
   if (parts[1] !== 'couples') throw new HttpError(404, 'Nenalezeno.');
 
-  // what the browser gets: a double date carries its people's schedules from their own couples
-  const out = (c) => (c.kind === DOUBLE ? { ...c, schedules: doubleSchedules(c, couples) } : c);
+  const out = (c) => publicSpace(c, couples);
 
   // POST /api/couples  { name, kind?: 'couple' | 'group', title? }  or  { kind: 'double', from: coupleCode }
   if (parts.length === 2) {
@@ -284,6 +283,7 @@ async function handleApi(req, res, url, store) {
     if (kind === DOUBLE) {
       const from = coupleByCode(couples, body.from);
       if (!from || kindOf(from) !== COUPLE) throw new HttpError(404, 'Váš pár jsme nenašli.');
+      actingMember(req, couples, from, body.memberId); // only someone of that couple starts one for it
       const double = { ...base, kind: DOUBLE, links: [from.code] };
       delete double.schedules; // the schedules stay in the couples
       linkCouple(double, from, couples);
@@ -294,10 +294,10 @@ async function handleApi(req, res, url, store) {
     }
     if (kind !== COUPLE && kind !== GROUP) throw new HttpError(400, 'Neznámý druh.');
     const couple = kind === GROUP ? { ...base, kind: GROUP, title: cleanTitle(body.title) } : base;
-    const member = addMember(couple, body.name);
+    const { member, key } = addMember(couple, body.name);
     couples[couple.code] = couple;
     store.save();
-    return sendJson(res, 201, { couple, memberId: member.id });
+    return sendJson(res, 201, { couple: out(couple), memberId: member.id, key });
   }
 
   const code = String(parts[2]).toUpperCase();
@@ -318,17 +318,29 @@ async function handleApi(req, res, url, store) {
       throw new HttpError(409, kindOf(couple) === GROUP ? `Skupina už je plná (${max} lidí).` : 'Tenhle pár už má oba členy.');
     }
     const body = await readJson(req);
-    const member = addMember(couple, body.name);
+    const { member, key } = addMember(couple, body.name);
     settlePlans(couple);
     store.save();
-    return sendJson(res, 201, { couple, memberId: member.id });
+    return sendJson(res, 201, { couple: out(couple), memberId: member.id, key });
+  }
+
+  // POST /api/couples/:code/members/:id/key: someone who joined before keys existed takes theirs, once
+  if (parts.length === 6 && parts[3] === 'members' && parts[5] === 'key' && req.method === 'POST') {
+    const home = homeMember(couples, couple, memberOf(couple, parts[4]));
+    if (!home) throw new HttpError(404, 'Tahle osoba v páru není.');
+    if (home.keyHash) throw new HttpError(409, 'Tohle jméno už používá jiné zařízení. Otevři tu svůj osobní odkaz.');
+    const key = newKey(home);
+    store.save();
+    return sendJson(res, 200, { key });
   }
 
   // POST /api/couples/:code/couples  { code }: the second couple joins a double date
   if (parts.length === 4 && parts[3] === 'couples' && req.method === 'POST') {
     if (couple.kind !== DOUBLE) throw new HttpError(404, 'Nenalezeno.');
-    const other = coupleByCode(couples, (await readJson(req)).code);
+    const body = await readJson(req);
+    const other = coupleByCode(couples, body.code);
     if (!other || kindOf(other) !== COUPLE) throw new HttpError(404, 'Takový pár neexistuje. Zkontroluj kód.');
+    actingMember(req, couples, other, body.memberId); // a couple is joined by one of its own people
     if (couple.links.includes(other.code)) throw new HttpError(409, 'Tenhle pár už tu je.');
     if (couple.links.length >= 2) throw new HttpError(409, 'Dvojité rande už má oba páry.');
     couple.links.push(other.code);
@@ -341,8 +353,7 @@ async function handleApi(req, res, url, store) {
 
   // PUT /api/couples/:code/members/:id/schedule  { slots, weekly, notes }
   if (parts.length === 6 && parts[3] === 'members' && parts[5] === 'schedule' && req.method === 'PUT') {
-    const member = couple.members.find((m) => m.id === parts[4]);
-    if (!member) throw new HttpError(404, 'Tahle osoba v páru není.');
+    const member = actingMember(req, couples, couple, parts[4]);
     // in a double date, a week is still one's own: it is saved in one's couple
     const home = couple.kind === DOUBLE ? couples[member.from] : couple;
     home.schedules[member.id] = validateSchedule(await readJson(req));
@@ -353,7 +364,7 @@ async function handleApi(req, res, url, store) {
   // POST /api/couples/:code/ideas  { memberId, text }: the author wants it, so it counts as their "yes"
   if (parts.length === 4 && parts[3] === 'ideas' && req.method === 'POST') {
     const body = await readJson(req);
-    const member = memberOf(couple, body.memberId);
+    const member = actingMember(req, couples, couple, body.memberId);
     const text = cleanIdea(body.text);
     if (!text) throw new HttpError(400, 'Napiš nějaký nápad na rande.');
     if (text.length > MAX_IDEA) throw new HttpError(400, `Nápad může mít nejvýš ${MAX_IDEA} znaků.`);
@@ -369,7 +380,7 @@ async function handleApi(req, res, url, store) {
 
   // DELETE /api/couples/:code/ideas/:id  { memberId }: only whoever added it
   if (parts.length === 5 && parts[3] === 'ideas' && req.method === 'DELETE') {
-    const member = memberOf(couple, (await readJson(req)).memberId);
+    const member = actingMember(req, couples, couple, (await readJson(req)).memberId);
     ensureIdeas(couple);
     const idea = couple.ideas.find((i) => i.id === parts[4]);
     if (!idea) throw new HttpError(404, 'Tenhle nápad už tu není.');
@@ -384,7 +395,7 @@ async function handleApi(req, res, url, store) {
   // `replaces` answers the partner's proposal with another date
   if (parts.length === 4 && parts[3] === 'plans' && req.method === 'POST') {
     const body = await readJson(req);
-    const member = memberOf(couple, body.memberId);
+    const member = actingMember(req, couples, couple, body.memberId);
     ensureIdeas(couple);
     const idea = matchesOf(couple).find((i) => i.id === body.ideaId);
     if (!idea) throw new HttpError(409, 'Tenhle nápad zatím nechce většina.');
@@ -434,7 +445,7 @@ async function handleApi(req, res, url, store) {
   // more than half saying yes settles it
   if (parts.length === 5 && parts[3] === 'plans' && req.method === 'PUT') {
     const body = await readJson(req);
-    const member = memberOf(couple, body.memberId);
+    const member = actingMember(req, couples, couple, body.memberId);
     ensureIdeas(couple);
     const plan = couple.plans.find((p) => p.id === parts[4]);
     if (!plan) throw new HttpError(404, 'Tenhle návrh už tu není.');
@@ -448,7 +459,7 @@ async function handleApi(req, res, url, store) {
 
   // DELETE /api/couples/:code/plans/:id  { memberId }: either of them can take a plan off the calendar
   if (parts.length === 5 && parts[3] === 'plans' && req.method === 'DELETE') {
-    memberOf(couple, (await readJson(req)).memberId);
+    actingMember(req, couples, couple, (await readJson(req)).memberId);
     ensureIdeas(couple);
     if (!couple.plans.some((p) => p.id === parts[4])) throw new HttpError(404, 'Tenhle plán už tu není.');
     couple.plans = couple.plans.filter((p) => p.id !== parts[4]);
@@ -458,7 +469,7 @@ async function handleApi(req, res, url, store) {
 
   // PUT /api/couples/:code/members/:id/votes/:ideaId  { vote: 'yes' | 'no' | null }
   if (parts.length === 7 && parts[3] === 'members' && parts[5] === 'votes' && req.method === 'PUT') {
-    const member = memberOf(couple, parts[4]);
+    const member = actingMember(req, couples, couple, parts[4]);
     ensureIdeas(couple);
     const ideaId = parts[6];
     if (!isStarterId(ideaId) && !couple.ideas.some((i) => i.id === ideaId)) throw new HttpError(404, 'Tenhle nápad už tu není.');
@@ -476,6 +487,41 @@ function memberOf(couple, id) {
   const member = couple.members.find((m) => m.id === id);
   if (!member) throw new HttpError(404, 'Tahle osoba v páru není.');
   return member;
+}
+
+// ---------------------------------------------------------------- member keys
+// Everyone who joins gets a secret key, kept in their browser and sent as X-Member-Key with every change made
+// as them. Member ids are visible to everyone with the code; the key is what proves who you are. Only its hash
+// is stored, and only on the person's own couple or group (a double date asks their couple).
+
+const keyDigest = (key) => createHash('sha256').update(String(key)).digest();
+
+function newKey(member) {
+  const key = randomBytes(24).toString('base64url');
+  member.keyHash = keyDigest(key).toString('base64url');
+  return key;
+}
+
+/** Where a person really lives: themselves in a couple or group, their couple's record in a double date. */
+function homeMember(couples, space, member) {
+  const home = kindOf(space) === DOUBLE ? couples[member.from] : space;
+  return home?.members.find((m) => m.id === member.id) ?? null;
+}
+
+/** The member a request acts as: the id it names, proven by that person's own key. */
+function actingMember(req, couples, space, id) {
+  const member = memberOf(space, id);
+  const stored = homeMember(couples, space, member)?.keyHash;
+  const given = req.headers['x-member-key'];
+  const ok = Boolean(stored) && typeof given === 'string' && timingSafeEqual(keyDigest(given), Buffer.from(stored, 'base64url'));
+  if (!ok) throw new HttpError(403, 'Za tuhle osobu tohle zařízení jednat nemůže. Otevři tu svůj osobní odkaz.');
+  return member;
+}
+
+/** What the browser gets: never a key hash; whether each person has a key yet; a double date's schedules. */
+function publicSpace(c, couples) {
+  const members = c.members.map(({ keyHash, ...m }) => ({ ...m, claimed: Boolean(homeMember(couples, c, m)?.keyHash) }));
+  return kindOf(c) === DOUBLE ? { ...c, members, schedules: doubleSchedules(c, couples) } : { ...c, members };
 }
 
 /** Couples made before ideas existed get them on first use. */
@@ -534,7 +580,7 @@ function linkCouple(double, couple, couples) {
 
 /** A double date's members are the people of its couples, each marked with where their week lives. */
 function syncDouble(double, couples) {
-  double.members = double.links.flatMap((code) => (couples[code]?.members ?? []).map((m) => ({ ...m, from: code })));
+  double.members = double.links.flatMap((code) => (couples[code]?.members ?? []).map(({ keyHash, ...m }) => ({ ...m, from: code })));
 }
 
 function doubleSchedules(double, couples) {
@@ -571,9 +617,10 @@ function addMember(couple, rawName) {
     throw new HttpError(409, 'Tohle jméno už tu je. Zkus třeba přidat iniciálu.');
   }
   const member = { id: randomUUID(), name, joinedAt: new Date().toISOString() };
+  const key = newKey(member);
   couple.members.push(member);
   couple.schedules[member.id] = { weekly: [], days: {}, weeklySet: false, curfew: { weekday: null, weekend: null } };
-  return member;
+  return { member, key };
 }
 
 const invalid = () => new HttpError(400, 'Neplatný rozvrh.');

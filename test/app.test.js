@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp, createStore } from '../src/app.js';
+import { call } from './helpers.js';
 
 let server;
 let base;
@@ -14,12 +15,7 @@ before(async () => {
 
 after(() => server.close());
 
-const api = (path, method = 'GET', body) =>
-  fetch(base + path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+const api = (path, method = 'GET', body, options) => call(base, path, method, body, options);
 
 async function createCouple(name = 'Anna') {
   const res = await api('/api/couples', 'POST', { name });
@@ -132,4 +128,24 @@ test('serves the app at the root with a strict CSP', async () => {
   const csp = res.headers.get('content-security-policy');
   assert.match(csp, /default-src 'self'/);
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+});
+
+test('only the person themselves can act as them: their key, never shown to others', async () => {
+  const { couple, memberId } = await createCouple('Anna');
+  const tomas = await (await api(`/api/couples/${couple.code}/members`, 'POST', { name: 'Tomáš' })).json();
+  const url = `/api/couples/${couple.code}/members/${memberId}/schedule`;
+  const week = { weekly: [], days: {}, weeklySet: true };
+
+  // the partner, or anyone else with the code, can't rewrite Anna's week
+  assert.equal((await api(url, 'PUT', week, { key: tomas.key })).status, 403);
+  const bare = await fetch(base + url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(week) });
+  assert.equal(bare.status, 403);
+  assert.equal((await api(url, 'PUT', week)).status, 200, 'Anna with her own key');
+
+  // what everyone with the code reads has no keys, only whether a person has one
+  const text = await (await api(`/api/couples/${couple.code}`)).text();
+  assert.ok(!text.includes(tomas.key) && !text.includes('keyHash'));
+  assert.deepEqual(JSON.parse(text).couple.members.map((m) => m.claimed), [true, true]);
+  // a key is handed out once: nobody can take Anna's over
+  assert.equal((await api(`/api/couples/${couple.code}/members/${memberId}/key`, 'POST', {})).status, 409);
 });

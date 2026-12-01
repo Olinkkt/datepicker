@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp, createStore } from '../src/app.js';
+import { call } from './helpers.js';
 import { matchesOf, needed, planStatusFor } from '../public/ideas.js';
 
 let server;
@@ -15,8 +16,8 @@ before(async () => {
 
 after(() => server.close());
 
-const api = async (path, method = 'GET', body) => {
-  const res = await fetch(base + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+const api = async (path, method = 'GET', body, options) => {
+  const res = await call(base, path, method, body, options);
   return { status: res.status, body: await res.json() };
 };
 const dayKey = (offset) => {
@@ -92,22 +93,24 @@ test('a double date links two couples; each week stays in its own couple', async
   const week = { weeklySet: true, days: {}, weekly: [{ day: 0, from: 480, to: 900, kind: 'busy', note: 'škola' }] };
   await api(`/api/couples/${a.couple.code}/members/${a.memberId}/schedule`, 'PUT', week);
 
-  assert.equal((await api('/api/couples', 'POST', { kind: 'double', from: 'NOPE2345' })).status, 404);
-  const made = await api('/api/couples', 'POST', { kind: 'double', from: a.couple.code });
+  assert.equal((await api('/api/couples', 'POST', { kind: 'double', from: 'NOPE2345', memberId: a.memberId })).status, 404);
+  assert.equal((await api('/api/couples', 'POST', { kind: 'double', from: a.couple.code, memberId: b.memberId })).status, 404, 'only for your own couple');
+  const made = await api('/api/couples', 'POST', { kind: 'double', from: a.couple.code, memberId: a.memberId });
   assert.equal(made.status, 201);
   const code = made.body.couple.code;
   assert.equal(made.body.couple.kind, 'double');
   assert.deepEqual(made.body.couple.members.map((m) => m.name), ['Anna', 'Tomáš']);
 
-  assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: a.couple.code })).status, 409, 'already in');
-  const linked = await api(`/api/couples/${code}/couples`, 'POST', { code: b.couple.code.toLowerCase() });
+  assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: a.couple.code, memberId: tomas })).status, 409, 'already in');
+  assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: b.couple.code, memberId: b.memberId }, { key: 'guessed' })).status, 403, 'joined only by its own people');
+  const linked = await api(`/api/couples/${code}/couples`, 'POST', { code: b.couple.code.toLowerCase(), memberId: b.memberId });
   assert.equal(linked.status, 200);
   const d = linked.body.couple;
   assert.deepEqual(d.members.map((m) => [m.name, m.from]), [['Anna', a.couple.code], ['Tomáš', a.couple.code], ['Eva', b.couple.code], ['Petr', b.couple.code]]);
   assert.deepEqual(d.schedules[a.memberId].weekly.map((r) => r.note), ['škola'], "Anna's week comes from her couple");
 
-  const third = (await api('/api/couples', 'POST', { name: 'Zoe' })).body.couple.code;
-  assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: third })).status, 409, 'two couples at most');
+  const zoe = (await api('/api/couples', 'POST', { name: 'Zoe' })).body;
+  assert.equal((await api(`/api/couples/${code}/couples`, 'POST', { code: zoe.couple.code, memberId: zoe.memberId })).status, 409, 'two couples at most');
   assert.equal((await api(`/api/couples/${code}/members`, 'POST', { name: 'Zoe' })).status, 409, 'no single people');
 
   // a week saved from the double date lands in the couple
@@ -137,8 +140,13 @@ test('plans made before groups keep their answers', async () => {
   };
   const app = http.createServer(createApp(store));
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
-  const url = `http://127.0.0.1:${app.address().port}/api/couples/OLDC2345/plans/p1`;
-  const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ memberId: 'b', answer: 'accepted' }) });
-  assert.equal((await res.json()).plan.status, 'accepted');
-  app.close();
+  try {
+    const old = `http://127.0.0.1:${app.address().port}`;
+    // people from before keys existed take theirs on first use
+    const { key } = await (await call(old, '/api/couples/OLDC2345/members/b/key', 'POST', {})).json();
+    const res = await call(old, '/api/couples/OLDC2345/plans/p1', 'PUT', { memberId: 'b', answer: 'accepted' }, { key });
+    assert.equal((await res.json()).plan.status, 'accepted');
+  } finally {
+    app.close();
+  }
 });
