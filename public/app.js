@@ -1,7 +1,7 @@
 import {
   BUSY, CUSTOM, DAY_END, DAY_START, FREE, MAYBE,
   addDays, curfewOn, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, ownRangesOn, parseDateKey,
-  pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, suggestSlots, weekday,
+  pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, suggestSlots, weekday, weeklyRanges,
 } from './planner.js';
 import {
   ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, answersOf, deckFor, matchesOf, needed, plansOf, plansOn,
