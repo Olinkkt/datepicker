@@ -817,7 +817,10 @@ async function startDouble(e) {
   try {
     const { couple } = await api('/couples', { method: 'POST', body: { kind: DOUBLE, from: view.code, memberId: view.meId } });
     storage.set(`me:${couple.code}`, view.meId);
-    location.hash = `#/p/${couple.code}`;
+    view.couple.doubles = [...new Set([...(view.couple.doubles ?? []), couple.code])];
+    view.doubleInvite = couple.code;
+    render();
+    window.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
   } catch (err) {
     toast(err.message, 'error', 3500);
     button.disabled = false;
@@ -923,7 +926,8 @@ function renderCouple() {
   const panels = {
     ideas: [inviteOpen() ? inviteCard() : null, ideasCard(), ideaCards()],
     calendar: calendarCards(),
-    double: [doubleCard()],
+    // a double date just created: its invite stays here, so the link can be sent right away
+    double: [view.doubleInvite ? inviteCard(DOUBLE, view.doubleInvite) : null, doubleCard()],
   };
   mount(
     topbar(),
@@ -1013,9 +1017,9 @@ const INVITES = {
   [DOUBLE]: { title: 'Pozvi druhý pár', text: 'Pošli jim tenhle odkaz. Připojí se kódem svého páru a jejich týdny se vezmou odtamtud.', code: 'Kód dvojitého rande' },
 };
 
-function inviteCard() {
-  const invite = INVITES[kindOf(view.couple)];
-  const link = `${location.origin}${location.pathname}#/p/${view.code}`;
+function inviteCard(kind = kindOf(view.couple), code = view.code) {
+  const invite = INVITES[kind];
+  const link = `${location.origin}${location.pathname}#/p/${code}`;
   const input = h('input', { class: 'link-input', readonly: true, value: link, 'aria-label': 'Odkaz pro pozvání', onfocus: (e) => e.target.select() });
   const copyBtn = h(
     'button',
@@ -1049,7 +1053,7 @@ function inviteCard() {
     h('h2', null, invite.title),
     h('p', { class: 'muted' }, invite.text),
     h('div', { class: 'copy-row' }, input, copyBtn, shareBtn),
-    h('p', { class: 'small muted' }, `${invite.code}: `, h('strong', { class: 'code' }, view.code)),
+    h('p', { class: 'small muted' }, `${invite.code}: `, h('strong', { class: 'code' }, code)),
   );
 }
 
