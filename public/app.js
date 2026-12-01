@@ -892,10 +892,10 @@ function renderCouple() {
   mount(
     topbar(),
     h('div', { id: 'prompts', class: 'prompts' }, promptCards()),
+    ideasCard(),
     inviteOpen() ? inviteCard() : null,
     weeklyCard(),
     calendarCard(),
-    ideasCard(),
     kindOf(view.couple) === COUPLE ? doubleCard() : null,
   );
   if (view.onboarding) drawOnboarding();
@@ -1762,7 +1762,14 @@ function ideasCard() {
   return h(
     'section',
     { class: 'card ideas', id: 'ideas', 'aria-labelledby': 'ideas-h' },
-    h('div', { class: 'card-head' }, h('h2', { id: 'ideas-h' }, 'Nápady na rande'), h('span', { id: 'deck-count', class: 'muted small' }, deckCountText())),
+    h(
+      'div',
+      { class: 'ideas-hero' },
+      h('p', { class: 'ideas-hero__kicker' }, heart(), 'Nápady na rande'),
+      h('h2', { id: 'ideas-h' }, 'Na co máš chuť?'),
+      h('p', { class: 'muted' }, others().length > 1 ? 'Doprava chci, doleva nechci. Co chce většina, je shoda.' : others().length ? `Doprava chci, doleva nechci. Když to chce i ${theOthers()}, máte shodu.` : 'Doprava chci, doleva nechci. Shody uvidíte, až se připojí protějšek.'),
+      h('span', { id: 'deck-count', class: 'deck-count' }, deckCountText()),
+    ),
     h(
       'div',
       { class: 'ideas-layout' },
@@ -1809,7 +1816,7 @@ function deckView() {
     h(
       'div',
       { class: 'deck-actions' },
-      h('button', { type: 'button', class: 'swipe-btn no', 'aria-label': 'Nechci', onclick: () => swipeTop(NO) }, '✕'),
+      h('button', { type: 'button', class: 'swipe-btn no', 'aria-label': 'Nechci', onclick: () => swipeTop(NO) }, crossIcon()),
       h('button', { type: 'button', class: 'swipe-btn yes', 'aria-label': 'Chci', onclick: () => swipeTop(YES) }, heart()),
     ),
     undo,
@@ -1821,15 +1828,18 @@ function ideaCardEl(idea, depth, depthBefore) {
   const card = h(
     'article',
     {
-      class: 'idea-card',
+      class: `idea-card tone-${toneOf(idea)}`,
       dataset: { depth: depthBefore ?? depth, id: idea.id },
       tabindex: top ? 0 : null,
       'aria-hidden': top ? null : 'true',
       'aria-label': top ? `${idea.text}. ${ideaSource(idea)}.` : null,
     },
-    h('span', { class: 'stamp yes', 'aria-hidden': 'true' }, 'Chci'),
+    h('span', { class: 'idea-card__glow', 'aria-hidden': 'true' }),
+    h('span', { class: 'idea-card__deco', 'aria-hidden': 'true' }, heart('deco a'), heart('deco b'), heart('deco c')),
+    h('span', { class: 'stamp yes', 'aria-hidden': 'true' }, heart(), 'Chci'),
     h('span', { class: 'stamp no', 'aria-hidden': 'true' }, 'Nechci'),
     h('p', { class: 'idea-card__from' }, ideaSource(idea)),
+    h('span', { class: 'idea-card__emoji', 'aria-hidden': 'true' }, emojiOf(idea)),
     h('p', { class: 'idea-card__text' }, idea.text),
   );
   // cards that moved up the stack slide into place instead of jumping
@@ -1899,6 +1909,7 @@ function swipeTop(vote) {
 function swipe(idea, vote, card, dy = 0) {
   if (view.swiping) return;
   view.swiping = true;
+  if (vote === YES) heartBurst();
   const v = view;
   const keepFocus = card && card.contains(document.activeElement);
   if (card) {
@@ -2089,6 +2100,66 @@ function refreshIdeas(force = false) {
   if (!force && shown === drawn && Boolean(view.lastSwipe) === Boolean(deckEl.querySelector('.undo'))) return;
   deckEl.replaceChildren();
   append(deckEl, deckView());
+}
+
+/** A few small hearts float up from the deck after a "Chci". */
+function heartBurst() {
+  const deck = document.querySelector('#deck .deck');
+  if (!deck || reducedMotion()) return;
+  const burst = h('div', { class: 'heart-burst', 'aria-hidden': 'true' });
+  for (let i = 0; i < 7; i++) {
+    const el = heart('burst-heart');
+    el.style.setProperty('--x', `${Math.round((Math.random() - 0.5) * 220)}px`);
+    el.style.setProperty('--r', `${Math.round((Math.random() - 0.5) * 50)}deg`);
+    el.style.setProperty('--s', String(0.6 + Math.random() * 0.7));
+    el.style.animationDelay = `${i * 35}ms`;
+    burst.append(el);
+  }
+  deck.append(burst);
+  setTimeout(() => burst.remove(), 1100);
+}
+
+function crossIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'cross');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M7 7l10 10M17 7L7 17');
+  svg.append(path);
+  return svg;
+}
+
+// One picture per starter idea; your own ideas get one from a word in them, or a love letter.
+const STARTER_EMOJI = {
+  s01: '🧺', s02: '🍦', s03: '🍿', s04: '🍝', s05: '🎳', s06: '🎲', s07: '🏞️', s08: '⛸️',
+  s09: '🔐', s10: '🎭', s11: '🥐', s12: '🌅', s13: '🖼️', s14: '⛳', s15: '🧗', s16: '🎬',
+};
+const WORD_EMOJI = [
+  [/večeř|restaura|jídl|vař|pizz|sushi|burger|kebab|kebáb/i, '🍽️'],
+  [/kafe|káv|kavár|čaj/i, '☕'],
+  [/víno|vín|bar|drink|koktej|pivo/i, '🍷'],
+  [/kino|film|seriál/i, '🎬'],
+  [/procházk|výlet|hory|les|túr|příro/i, '🌿'],
+  [/moře|pláž|koupa|bazén|jezer|loď|lodi/i, '🌊'],
+  [/koncert|hudb|festival|tanec|tanč/i, '🎶'],
+  [/hra|hry|deskov|playstation|xbox/i, '🎮'],
+  [/kol[aoe]|bike/i, '🚲'],
+  [/hvězd|noc|měsíc/i, '✨'],
+  [/zmrzl|dort|sladk|čokol/i, '🍰'],
+  [/sport|běh|posilov|fitness|tenis|lyž/i, '🏅'],
+];
+
+function emojiOf(idea) {
+  return STARTER_EMOJI[idea.id] ?? WORD_EMOJI.find(([re]) => re.test(idea.text))?.[1] ?? '💌';
+}
+
+/** Each idea keeps one of four warm card tones, picked from its id. */
+function toneOf(idea) {
+  let n = 0;
+  for (const ch of String(idea.id)) n = (n * 31 + ch.charCodeAt(0)) | 0;
+  return Math.abs(n) % 4;
 }
 
 // ---------------------------------------------------------------- plans: matched ideas on the calendar
