@@ -92,7 +92,7 @@ function enterOnce() {
 }
 
 async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(`api${path}`, {
+  const res = await fetch(`/api${path}`, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
@@ -225,22 +225,43 @@ async function submitting(form, errorEl, action) {
 
 // ---------------------------------------------------------------- routing
 
+/** Moves to another page of the app without reloading it. */
+function go(path, { replace = false } = {}) {
+  history[replace ? 'replaceState' : 'pushState'](null, '', path);
+  route();
+}
+
+// links inside the app (href="/…") change the page without a reload; new tabs and modified clicks work as usual
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href^="/"]');
+  if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (a.target || a.hasAttribute('download') || a.pathname.startsWith('/api/')) return;
+  e.preventDefault();
+  if (a.pathname !== location.pathname) go(a.pathname);
+});
+
 async function route() {
   leaveCouple();
-  const match = location.hash.match(/^#\/p\/([A-Za-z0-9]+)(?:\/klic\/([\w-]+)\/([\w-]+))?/);
-  if (match?.[2]) {
-    // a personal link from before accounts: the person it names joins this account, then the key leaves the address
-    const code = match[1].toUpperCase();
-    history.replaceState(null, '', `${location.pathname}${location.search}#/p/${code}`);
-    await api('/me/claim', { method: 'POST', body: { claims: [{ code, memberId: match[2], key: match[3] }] } }).catch(() => {});
-    await loadAccount().catch(() => {});
+  // links from before (#/p/CODE, #/novy) become the plain addresses; an old personal link (…/klic/ID/KEY) also
+  // makes the person it names join this account, and the key leaves the address
+  const old = location.hash.match(/^#\/p\/([A-Za-z0-9]+)(?:\/klic\/([\w-]+)\/([\w-]+))?/);
+  if (old) {
+    const code = old[1].toUpperCase();
+    history.replaceState(null, '', `/p/${code}`);
+    if (old[2]) {
+      await api('/me/claim', { method: 'POST', body: { claims: [{ code, memberId: old[2], key: old[3] }] } }).catch(() => {});
+      await loadAccount().catch(() => {});
+    }
+  } else if (location.hash === '#/novy') {
+    history.replaceState(null, '', '/novy');
   }
+  const match = location.pathname.match(/^\/p\/([A-Za-z0-9]+)\/?$/);
   if (match) return openCouple(match[1].toUpperCase());
-  if (location.hash === '#/novy' || !account.spaces.length) return renderLanding();
+  if (location.pathname === '/novy' || !account.spaces.length) return renderLanding();
   // there is no home page: the app opens the space you had open last on this device, or your first one
   const last = storage.get('open');
   const space = account.spaces.find((s) => s.code === last) ?? account.spaces.find((s) => s.kind !== DOUBLE) ?? account.spaces[0];
-  history.replaceState(null, '', `#/p/${space.code}`);
+  history.replaceState(null, '', `/p/${space.code}`);
   openCouple(space.code);
 }
 
@@ -278,7 +299,7 @@ async function start() {
   } catch {
     /* offline: the pages say so when they load */
   }
-  window.addEventListener('hashchange', route);
+  window.addEventListener('popstate', route);
   route();
 }
 
@@ -318,7 +339,7 @@ function renderLanding() {
           const body = group ? { kind: GROUP, title: createForm.title.value } : {};
           const { couple } = await api('/couples', { method: 'POST', body });
           await loadAccount();
-          location.hash = `#/p/${couple.code}`;
+          go(`/p/${couple.code}`);
         });
       },
     },
@@ -338,12 +359,12 @@ function renderLanding() {
       onsubmit: (e) => {
         e.preventDefault();
         const raw = joinForm.code.value.trim();
-        const code = (raw.match(/#\/p\/([A-Za-z0-9]+)/)?.[1] ?? raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        const code = (raw.match(/\/p\/([A-Za-z0-9]+)/)?.[1] ?? raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
         if (!code) {
           joinError.textContent = 'Napiš kód nebo vlož odkaz.';
           return;
         }
-        location.hash = `#/p/${code}`;
+        go(`/p/${code}`);
       },
     },
     h('h2', null, 'Máš kód?'),
@@ -362,7 +383,7 @@ function renderLanding() {
       heart('hero-heart'),
       h('h1', null, 'Kebábkův date picker'),
       h('p', { class: 'lead' }, 'Každý napíše, kdy nemůže. Kalendář vám ukáže dny, kdy to vyjde oběma.'),
-      account.spaces.length ? h('a', { class: 'link small', href: '#/' }, '← Zpět') : null,
+      account.spaces.length ? h('a', { class: 'link small', href: '/' }, '← Zpět') : null,
     ),
     h('div', { class: 'two-up' }, createForm, joinForm),
     h(
@@ -387,7 +408,7 @@ function logoutButton(className = 'link muted-link') {
     type: 'button',
     class: className,
     onclick: async () => {
-      await fetch('api/logout', { method: 'POST' }).catch(() => {});
+      await fetch('/api/logout', { method: 'POST' }).catch(() => {});
       location.reload();
     },
   }, 'Odhlásit se');
@@ -493,7 +514,7 @@ function renderProblem(title, message) {
       { class: 'card stack center' },
       h('h1', null, title),
       h('p', { class: 'muted' }, message),
-      h('a', { class: 'btn primary', href: '#/' }, 'Zpět na začátek'),
+      h('a', { class: 'btn primary', href: '/' }, 'Zpět na začátek'),
     ),
   );
 }
@@ -544,7 +565,7 @@ async function chooseMe(memberId) {
 }
 
 async function devApi(path, body) {
-  const res = await fetch(`api/dev${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(`/api/dev${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Něco se pokazilo.');
   return data;
@@ -570,7 +591,7 @@ function renderWho() {
         h('h1', null, free.length ? 'Kdo jsi?' : 'Tady už jsou všichni'),
         h('p', { class: 'muted' }, free.length ? 'Vyber se, ať víme, čí rozvrh upravuješ.' : 'Tenhle pár je plný a každý v něm má svůj účet.'),
         free.length ? h('div', { class: 'who-buttons' }, free.map((m) => h('button', { class: 'btn big', type: 'button', onclick: () => chooseMe(m.id) }, m.name))) : null,
-        h('a', { class: 'btn', href: '#/' }, 'Zpět na začátek'),
+        h('a', { class: 'btn', href: '/' }, 'Zpět na začátek'),
       ),
     );
     return;
@@ -663,7 +684,7 @@ function renderDoubleWho() {
         { class: 'card stack center' },
         h('h1', null, 'Tady už jsou oba páry'),
         h('p', { class: 'muted' }, 'Tohle dvojité rande je jen pro ně.'),
-        h('a', { class: 'btn', href: '#/' }, 'Zpět na začátek'),
+        h('a', { class: 'btn', href: '/' }, 'Zpět na začátek'),
       ),
     );
   }
@@ -684,10 +705,10 @@ function doubleCard() {
         e.preventDefault();
         submitting(joinForm, error, async () => {
           const raw = joinForm.code.value.trim();
-          const target = (raw.match(/#\/p\/([A-Za-z0-9]+)/)?.[1] ?? raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+          const target = (raw.match(/\/p\/([A-Za-z0-9]+)/)?.[1] ?? raw).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
           await api(`/couples/${target}/couples`, { method: 'POST', body: { code: view.code, memberId: view.meId } });
           await loadAccount();
-          location.hash = `#/p/${target}`;
+          go(`/p/${target}`);
         });
       },
     },
@@ -701,7 +722,7 @@ function doubleCard() {
     ? h('ul', { class: 'double-list' }, codes.map((code) => {
         const label = h('span', null, `Dvojité rande · ${code}`);
         api(`/couples/${code}`).then(({ couple }) => { label.textContent = spaceTitle(couple) || label.textContent; }).catch(() => {});
-        return h('li', null, h('a', { class: 'best__item double-link', href: `#/p/${code}` }, label, h('span', { 'aria-hidden': 'true' }, '→')));
+        return h('li', null, h('a', { class: 'best__item double-link', href: `/p/${code}` }, label, h('span', { 'aria-hidden': 'true' }, '→')));
       }))
     : null;
   return h(
@@ -784,12 +805,12 @@ function whoMenu(mine) {
     account.spaces.length > 1
       ? account.spaces.map((s) => h('a', {
           class: 'who-menu__item who-menu__space',
-          href: `#/p/${s.code}`,
+          href: `/p/${s.code}`,
           'aria-current': s.code === view.code ? 'page' : null,
           onclick: () => menu.hidePopover(),
         }, h('span', null, s.name || 'Nový pár'), s.kind === COUPLE ? null : h('span', { class: 'small muted' }, SPACE_KIND[s.kind])))
       : null,
-    h('a', { class: 'who-menu__item', href: '#/novy', onclick: () => menu.hidePopover() },
+    h('a', { class: 'who-menu__item', href: '/novy', onclick: () => menu.hidePopover() },
       h('span', null, '+ Přidat pár nebo skupinu'), h('span', { class: 'small muted' }, 'nový, nebo připojit kódem')),
     h('button', {
       type: 'button',
@@ -839,7 +860,7 @@ function spaceHeading() {
     { class: 'space-title' },
     h('span', { class: 'chip' }, kindOf(c) === DOUBLE ? 'Dvojité rande' : 'Skupina'),
     h('strong', null, spaceTitle(c) || 'Nová skupina'),
-    kindOf(c) === DOUBLE && home ? h('a', { class: 'link small', href: `#/p/${home}` }, 'Zpět na váš pár') : null,
+    kindOf(c) === DOUBLE && home ? h('a', { class: 'link small', href: `/p/${home}` }, 'Zpět na váš pár') : null,
   );
 }
 
@@ -945,7 +966,7 @@ const INVITES = {
 
 function inviteCard(kind = kindOf(view.couple), code = view.code) {
   const invite = INVITES[kind];
-  const link = `${location.origin}${location.pathname}#/p/${code}`;
+  const link = `${location.origin}/p/${code}`;
   const input = h('input', { class: 'link-input', readonly: true, value: link, 'aria-label': 'Odkaz pro pozvání', onfocus: (e) => e.target.select() });
   const copyBtn = h(
     'button',
@@ -2594,7 +2615,7 @@ async function openCalendarFile(e, planId) {
   try {
     const body = { memberId: view.meId, ...(planId ? { planId } : {}) };
     const { url } = await api(`/couples/${view.code}/calendar-link`, { method: 'POST', body });
-    location.href = url;
+    location.href = `/${url}`;
   } catch (err) {
     toast(err.message, 'error', 3500);
   }
@@ -2841,7 +2862,7 @@ function flushOnLeave() {
   const v = view;
   if (!v?.meId || !v.dirty) return;
   clearTimeout(v.saveTimer);
-  fetch(`api/couples/${v.code}/members/${v.meId}/schedule`, {
+  fetch(`/api/couples/${v.code}/members/${v.meId}/schedule`, {
     method: 'PUT',
     keepalive: true,
     headers: memberHeaders(v.meId, true),
@@ -2886,7 +2907,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('hashchange', () => devModule?.update(devContext()));
+window.addEventListener('popstate', () => devModule?.update(devContext()));
 try {
   if (localStorage.getItem('kdy-na-rande:dev:shown')) loadDev().then((m) => setTimeout(() => m.restore(devContext()), 600));
 } catch {}

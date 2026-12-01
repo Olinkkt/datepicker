@@ -122,9 +122,9 @@ function action(label, hint, run, { danger = false } = {}) {
   return btn;
 }
 
-function reloadTo(hash) {
-  if (hash !== undefined) location.hash = hash;
-  location.reload();
+function reloadTo(path) {
+  if (path !== undefined) location.href = path;
+  else location.reload();
 }
 
 function resetSpace(what) {
@@ -199,12 +199,12 @@ function draw(info, open) {
       el('p', { class: 'dev-label' }, 'Všechno'),
       action('Místní data', 'localStorage', async () => {
         clearLocal();
-        reloadTo('');
+        reloadTo('/');
       }),
       action('Smazat všechna data', 'celý server', async () => {
         await devApi('/wipe', {});
         clearLocal();
-        reloadTo('');
+        reloadTo('/');
       }, { danger: true }),
     ),
     el('div', { class: 'dev-section dev-foot' },

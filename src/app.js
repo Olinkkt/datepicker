@@ -24,6 +24,7 @@ const MAX_CREATES = 30; // new couples, groups and double dates per address per 
 const MAX_DOUBLES = 1; // one double date at a time; leave it to start another
 const HSTS = 'max-age=15552000'; // 180 days
 const LINK_MS = 5 * 60_000; // how long a calendar file link works
+const APP_PAGES = /^\/(p\/[A-Za-z0-9]+|novy)\/?$/;
 
 const MAX_WEEKLY = 100;
 const MAX_DAYS = 400;
@@ -89,7 +90,8 @@ export function createApp(store, { inviteCode = null, trustProxy = false, devToo
       } else if (url.pathname.startsWith('/api/')) {
         await handleApi(req, res, url, store, () => creates(clientIp(req, trustProxy)));
       } else if (req.method === 'GET' || req.method === 'HEAD') {
-        await serveStatic(req, res, url.pathname);
+        // the app's own addresses (a space, adding one) are all the same page; app.js reads the address
+        await serveStatic(req, res, APP_PAGES.test(url.pathname) ? '/index.html' : url.pathname);
       } else {
         throw new HttpError(405, 'Tahle metoda tu není povolená.');
       }

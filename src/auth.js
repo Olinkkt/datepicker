@@ -189,7 +189,7 @@ export function createAuth(store, { inviteCode = null, trustProxy = false }, hel
     // on its own, without the cookie
     if (req.method === 'GET' && CALENDAR_FILE.test(pathname) && url.searchParams.has('sig')) return false;
     // not signed in: nothing of the app goes out. Data requests get a bare 401, any other address the login page
-    // (the same page whatever was asked for, so nothing tells which files exist; the link and its #/p/CODE stay)
+    // (the same page whatever was asked for, so nothing tells which files exist; the address, like /p/CODE, stays)
     const reading = req.method === 'GET' || req.method === 'HEAD';
     if (pathname.startsWith('/api/') || !reading) throw new HttpError(401, 'Nejdřív se přihlas.');
     sendLoginPage(req, res);

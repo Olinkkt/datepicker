@@ -122,6 +122,16 @@ test('never serves dotfiles or dot-folders', async () => {
   assert.equal((await api('/assets/.hidden/x.js')).status, 404);
 });
 
+test('the app pages (a space, adding one) serve the app; anything else is still a 404', async () => {
+  const root = await (await api('/')).text();
+  for (const path of ['/p/ABCD2345', '/p/abcd2345/', '/novy']) {
+    const res = await api(path);
+    assert.equal(res.status, 200, path);
+    assert.equal(await res.text(), root, path);
+  }
+  for (const path of ['/p/', '/p/ABCD2345/x', '/p/../app.js.map', '/novy/x']) assert.equal((await api(path)).status, 404, path);
+});
+
 test('serves the app at the root with a strict CSP', async () => {
   const res = await api('/');
   assert.equal(res.status, 200);
