@@ -1732,7 +1732,7 @@ function ideaCount(n) {
 }
 
 function ideaSource(idea) {
-  if (!idea.by) return 'Tip do začátku';
+  if (!idea.by) return null; // a built-in idea needs no label
   if (idea.by === view.meId) return 'Tvůj nápad';
   const author = view.couple.members.find((m) => m.id === idea.by);
   return author ? `Navrhuje ${author.name}` : 'Nápad';
@@ -1829,13 +1829,13 @@ function ideaCardEl(idea, depth, depthBefore) {
       dataset: { depth: depthBefore ?? depth, id: idea.id },
       tabindex: top ? 0 : null,
       'aria-hidden': top ? null : 'true',
-      'aria-label': top ? `${idea.text}. ${ideaSource(idea)}.` : null,
+      'aria-label': top ? [idea.text, ideaSource(idea)].filter(Boolean).join('. ') + '.' : null,
     },
     h('span', { class: 'idea-card__glow', 'aria-hidden': 'true' }),
     h('span', { class: 'idea-card__deco', 'aria-hidden': 'true' }, heart('deco a'), heart('deco b'), heart('deco c')),
     h('span', { class: 'stamp yes', 'aria-hidden': 'true' }, heart(), 'Chci'),
     h('span', { class: 'stamp no', 'aria-hidden': 'true' }, 'Nechci'),
-    h('p', { class: 'idea-card__from' }, ideaSource(idea)),
+    ideaSource(idea) ? h('p', { class: 'idea-card__from' }, ideaSource(idea)) : null,
     h('span', { class: 'idea-card__emoji', 'aria-hidden': 'true' }, emojiOf(idea)),
     h('p', { class: 'idea-card__text' }, idea.text),
   );
