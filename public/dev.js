@@ -158,6 +158,20 @@ function draw(info, open) {
     inSpace
       ? el('div', { class: 'dev-section' },
           el('p', { class: 'dev-label' }, 'Testování'),
+          ctx.canAddMember
+            ? action('Přidat testovacího partnera', 'člen „Test“', async () => {
+                const { name } = await devApi(`/couples/${ctx.code}/test-member`, {});
+                ctx.toast(`Přidán člen ${name}.`, 'saved', 2000);
+                reloadTo();
+              })
+            : null,
+          ctx.meId && ctx.members > 1
+            ? action('Partner přijme návrhy', 'tvoje navržená rande', async () => {
+                const { accepted } = await devApi(`/couples/${ctx.code}/others-accept`, { memberId: ctx.meId });
+                if (!accepted) throw new Error('Žádný návrh nečeká. Nejdřív nějaký navrhni.');
+                reloadTo();
+              })
+            : null,
           ctx.meId && ctx.members > 1
             ? action('Partner chce všechno', 'další swipe = shoda', async () => {
                 await devApi(`/couples/${ctx.code}/others-yes`, { memberId: ctx.meId });

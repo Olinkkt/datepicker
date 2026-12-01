@@ -2839,6 +2839,7 @@ function devContext() {
     meId: view?.meId ?? null,
     name: view?.couple && view.meId ? me()?.name ?? null : null,
     members: view?.couple?.members.length ?? 0,
+    canAddMember: Boolean(view?.couple && inviteOpen() && kindOf(view.couple) !== DOUBLE),
     toast,
   };
 }

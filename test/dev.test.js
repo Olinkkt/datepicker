@@ -73,3 +73,22 @@ test('others-yes makes everyone else want every idea, so my next yes is a match'
   assert.equal(c.votes[tomas].s05, 'yes');
   assert.equal(c.votes[anna].s05, undefined);
 });
+
+test('a test member fills the couple, and others-accept agrees to my open proposals', async () => {
+  const a = (await json(on.base, '/api/couples', 'POST', { name: 'Anna' })).body;
+  const code = a.couple.code;
+  const added = await json(on.base, `/api/dev/couples/${code}/test-member`, 'POST', {});
+  assert.equal(added.status, 201);
+  assert.equal(added.body.name, 'Test');
+  assert.equal((await json(on.base, `/api/dev/couples/${code}/test-member`, 'POST', {})).status, 409, 'a couple has room for two');
+
+  await json(on.base, `/api/dev/couples/${code}/others-yes`, 'POST', { memberId: a.memberId });
+  await json(on.base, `/api/couples/${code}/members/${a.memberId}/votes/s03`, 'PUT', { vote: 'yes' });
+  const date = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const proposed = await json(on.base, `/api/couples/${code}/plans`, 'POST', { memberId: a.memberId, ideaId: 's03', date, time: 1080 });
+  assert.equal(proposed.status, 201);
+
+  const res = await json(on.base, `/api/dev/couples/${code}/others-accept`, 'POST', { memberId: a.memberId });
+  assert.equal(res.body.accepted, 1);
+  assert.equal(on.store.data.couples[code].plans[0].status, 'accepted');
+});

@@ -587,6 +587,8 @@ const RESETS = ['mine', 'votes', 'ideas', 'plans', 'schedules', 'all'];
  * GET  /api/dev                              { enabled, couples }
  * POST /api/dev/couples/:code/reset  { what, memberId? }  clears part of one space; members stay
  * POST /api/dev/couples/:code/others-yes  { memberId }  everyone else wants every idea (to try a match)
+ * POST /api/dev/couples/:code/test-member              adds a member called "Test" (or "Test 2", …)
+ * POST /api/dev/couples/:code/others-accept { memberId } everyone else says yes to every open proposal
  * POST /api/dev/wipe                                     deletes every space
  */
 async function handleDev(req, res, url, store) {
@@ -597,6 +599,35 @@ async function handleDev(req, res, url, store) {
     for (const code of Object.keys(couples)) delete couples[code];
     store.save();
     return sendJson(res, 200, { ok: true });
+  }
+  if (parts.length === 5 && parts[2] === 'couples' && parts[4] === 'test-member' && req.method === 'POST') {
+    const couple = couples[String(parts[3]).toUpperCase()];
+    if (!couple) throw new HttpError(404, 'Tenhle prostor neexistuje.');
+    if (couple.kind === DOUBLE) throw new HttpError(409, 'Do dvojitého rande se přidává celý pár.');
+    if (couple.members.length >= MAX_MEMBERS[kindOf(couple)]) throw new HttpError(409, 'Prostor už je plný.');
+    const taken = new Set(couple.members.map((m) => m.name.toLocaleLowerCase('cs')));
+    let name = 'Test';
+    for (let n = 2; taken.has(name.toLocaleLowerCase('cs')); n++) name = `Test ${n}`;
+    const { member } = addMember(couple, name);
+    settlePlans(couple);
+    store.save();
+    return sendJson(res, 201, { memberId: member.id, name });
+  }
+  if (parts.length === 5 && parts[2] === 'couples' && parts[4] === 'others-accept' && req.method === 'POST') {
+    const couple = couples[String(parts[3]).toUpperCase()];
+    if (!couple) throw new HttpError(404, 'Tenhle prostor neexistuje.');
+    const { memberId } = await readJson(req);
+    ensureIdeas(couple);
+    let accepted = 0;
+    for (const plan of couple.plans) {
+      if (plan.status !== PROPOSED) continue;
+      for (const m of couple.members) {
+        if (m.id !== memberId && m.id !== plan.by && !plan.answers?.[m.id]) answerPlan(couple, plan, m.id, ACCEPTED);
+      }
+      if (plan.status === ACCEPTED) accepted++;
+    }
+    store.save();
+    return sendJson(res, 200, { accepted });
   }
   if (parts.length === 5 && parts[2] === 'couples' && parts[4] === 'others-yes' && req.method === 'POST') {
     const couple = couples[String(parts[3]).toUpperCase()];
