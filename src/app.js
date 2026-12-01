@@ -8,6 +8,7 @@ import { calendarFile } from './ics.js';
 import {
   ACCEPTED, DECLINED, MAX_IDEA, MAX_IDEAS, MAX_PLANS, NO, PROPOSED, YES, cleanIdea, hasIdea, isStarterId, matchesOf, planStatusFor,
 } from '../public/ideas.js';
+import { emptySchedule } from '../public/planner.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -121,7 +122,7 @@ export async function createStore(file) {
  * `trustProxy`: the app runs behind a reverse proxy or tunnel that sets X-Forwarded-For and X-Forwarded-Proto;
  * only then are those headers believed (anyone can send them).
  */
-export function createApp(store, { password = null, trustProxy = false } = {}) {
+export function createApp(store, { password = null, trustProxy = false, devTools = false } = {}) {
   const gate = createGate(password, store, trustProxy);
   const creates = createLimiter(MAX_CREATES, CREATE_WINDOW_MS);
   return async function handle(req, res) {
@@ -129,7 +130,10 @@ export function createApp(store, { password = null, trustProxy = false } = {}) {
       if (isHttps(req, trustProxy)) res.setHeader('Strict-Transport-Security', HSTS);
       const url = new URL(req.url, 'http://localhost');
       if (await gate(req, res, url)) return; // answered: the login page, a login, or a refusal
-      if (url.pathname.startsWith('/api/')) {
+      if (url.pathname === '/api/dev' || url.pathname.startsWith('/api/dev/')) {
+        if (!devTools) throw new HttpError(404, 'Nenalezeno.');
+        await handleDev(req, res, url, store);
+      } else if (url.pathname.startsWith('/api/')) {
         await handleApi(req, res, url, store, () => creates(clientIp(req, trustProxy)));
       } else if (req.method === 'GET' || req.method === 'HEAD') {
         await serveStatic(req, res, url.pathname);
@@ -572,6 +576,49 @@ async function handleApi(req, res, url, store, mayCreate = () => true) {
     return sendJson(res, 200, { votes: couple.votes[member.id] });
   }
 
+  throw new HttpError(404, 'Nenalezeno.');
+}
+
+// ---------------------------------------------------------------- dev tools (only with `npm run dev`)
+
+const RESETS = ['mine', 'votes', 'ideas', 'plans', 'schedules', 'all'];
+
+/**
+ * GET  /api/dev                              { enabled, couples }
+ * POST /api/dev/couples/:code/reset  { what, memberId? }  clears part of one space; members stay
+ * POST /api/dev/wipe                                     deletes every space
+ */
+async function handleDev(req, res, url, store) {
+  const parts = url.pathname.split('/').filter(Boolean); // ['api', 'dev', ...]
+  const { couples } = store.data;
+  if (parts.length === 2 && req.method === 'GET') return sendJson(res, 200, { enabled: true, couples: Object.keys(couples).length });
+  if (parts.length === 3 && parts[2] === 'wipe' && req.method === 'POST') {
+    for (const code of Object.keys(couples)) delete couples[code];
+    store.save();
+    return sendJson(res, 200, { ok: true });
+  }
+  if (parts.length === 5 && parts[2] === 'couples' && parts[4] === 'reset' && req.method === 'POST') {
+    const couple = couples[String(parts[3]).toUpperCase()];
+    if (!couple) throw new HttpError(404, 'Tenhle prostor neexistuje.');
+    const { what, memberId } = await readJson(req);
+    if (!RESETS.includes(what)) throw new HttpError(400, 'Neznámý reset.');
+    const all = what === 'all';
+    if (what === 'mine') {
+      if (couple.votes) delete couple.votes[memberId];
+    }
+    if (what === 'votes' || all) couple.votes = {};
+    if (what === 'ideas' || all) {
+      couple.ideas = [];
+      couple.votes = {};
+      couple.plans = [];
+    }
+    if (what === 'plans' || all) couple.plans = [];
+    if ((what === 'schedules' || all) && couple.schedules) {
+      for (const id of Object.keys(couple.schedules)) couple.schedules[id] = emptySchedule();
+    }
+    store.save();
+    return sendJson(res, 200, { ok: true });
+  }
   throw new HttpError(404, 'Nenalezeno.');
 }
 

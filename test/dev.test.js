@@ -1,0 +1,67 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createApp, createStore } from '../src/app.js';
+import { call } from './helpers.js';
+
+const servers = [];
+async function start(options) {
+  const store = await createStore(null);
+  const server = http.createServer(createApp(store, options));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  servers.push(server);
+  return { store, base: `http://127.0.0.1:${server.address().port}` };
+}
+after(() => servers.forEach((s) => s.close()));
+
+let off;
+let on;
+before(async () => {
+  off = await start();
+  on = await start({ devTools: true });
+});
+
+const json = async (base, path, method, body, options) => {
+  const res = await call(base, path, method, body, options);
+  return { status: res.status, body: await res.json() };
+};
+
+async function pairWithData(base) {
+  const a = (await json(base, '/api/couples', 'POST', { name: 'Anna' })).body;
+  const code = a.couple.code;
+  const b = (await json(base, `/api/couples/${code}/members`, 'POST', { name: 'Tomáš' })).body;
+  await json(base, `/api/couples/${code}/ideas`, 'POST', { memberId: a.memberId, text: 'Lodičky' });
+  await json(base, `/api/couples/${code}/members/${b.memberId}/votes/s01`, 'PUT', { vote: 'yes' });
+  await json(base, `/api/couples/${code}/members/${a.memberId}/votes/s01`, 'PUT', { vote: 'yes' });
+  return { code, anna: a.memberId, tomas: b.memberId };
+}
+
+test('the dev endpoints do not exist unless dev tools are on', async () => {
+  assert.equal((await json(off.base, '/api/dev', 'GET')).status, 404);
+  assert.equal((await json(off.base, '/api/dev/wipe', 'POST', {})).status, 404);
+});
+
+test('"mine" clears only my swipes; "all" clears ideas, votes, plans and schedules but keeps members', async () => {
+  const { code, anna, tomas } = await pairWithData(on.base);
+  const c = on.store.data.couples[code];
+
+  assert.equal((await json(on.base, `/api/dev/couples/${code}/reset`, 'POST', { what: 'mine', memberId: anna })).status, 200);
+  assert.equal(c.votes[anna], undefined);
+  assert.equal(c.votes[tomas].s01, 'yes');
+
+  c.schedules[anna].weeklySet = true;
+  assert.equal((await json(on.base, `/api/dev/couples/${code}/reset`, 'POST', { what: 'all' })).status, 200);
+  assert.deepEqual(c.votes, {});
+  assert.deepEqual(c.ideas, []);
+  assert.deepEqual(c.plans, []);
+  assert.equal(c.schedules[anna].weeklySet, false);
+  assert.equal(c.members.length, 2);
+});
+
+test('an unknown reset is refused and wipe removes every space', async () => {
+  const { code } = await pairWithData(on.base);
+  assert.equal((await json(on.base, `/api/dev/couples/${code}/reset`, 'POST', { what: 'nope' })).status, 400);
+  assert.equal((await json(on.base, '/api/dev/wipe', 'POST', {})).status, 200);
+  assert.deepEqual(on.store.data.couples, {});
+  assert.equal((await json(on.base, '/api/dev', 'GET')).body.couples, 0);
+});

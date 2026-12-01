@@ -2296,3 +2296,161 @@ html:has(dialog.onboarding[open]) {
     transform: none;
   }
 }
+
+/* ------------------------------------------------------------ dev menu (npm run dev, ` key) */
+/* always dark and plain, like the Next.js dev indicator: it is a tool, not part of the app */
+
+.dev-menu {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 1000;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  color: #ededed;
+  font-family: var(--sans);
+  font-size: 13px;
+}
+
+.dev-fab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px 0 12px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 999px;
+  background: #0a0a0a;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 40%), 0 8px 24px rgb(0 0 0 / 35%);
+  color: #ededed;
+  font: 600 12px/1 var(--mono);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: transform var(--press) var(--ease-out), background 150ms ease;
+}
+
+.dev-fab:hover {
+  background: #1a1a1a;
+}
+
+.dev-fab:active {
+  transform: scale(0.94);
+}
+
+.dev-fab__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ec6f8d;
+  box-shadow: 0 0 0 3px rgb(236 111 141 / 25%);
+}
+
+.dev-panel {
+  width: min(300px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 14px;
+  background: #0a0a0a;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 40%), 0 16px 48px rgb(0 0 0 / 45%);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px) scale(0.98);
+  transform-origin: bottom left;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out), visibility 0s linear 160ms;
+}
+
+.dev-menu.is-open .dev-panel {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+}
+
+.dev-section {
+  display: grid;
+  padding: 6px;
+}
+
+.dev-section + .dev-section {
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+.dev-label {
+  margin: 4px 8px 4px;
+  color: #8f8f8f;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.dev-value {
+  color: #8f8f8f;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.dev-action {
+  cursor: pointer;
+}
+
+.dev-action:hover,
+.dev-action:focus-visible {
+  background: rgb(255 255 255 / 8%);
+  outline: none;
+}
+
+.dev-action.is-danger > span:first-child {
+  color: #ff8a80;
+}
+
+.dev-action.is-armed {
+  background: rgb(255 80 80 / 16%);
+}
+
+.dev-action.is-armed .dev-value {
+  color: #ff8a80;
+}
+
+.dev-action:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.dev-menu kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 5px;
+  background: #1a1a1a;
+  color: #ededed;
+  font: 500 11px/1 var(--mono);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-panel,
+  .dev-menu.is-open .dev-panel {
+    transition: none;
+  }
+}
