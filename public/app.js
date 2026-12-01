@@ -2832,3 +2832,8 @@ window.addEventListener('hashchange', () => devModule?.update(devContext()));
 try {
   if (localStorage.getItem('kdy-na-rande:dev:shown')) loadDev().then((m) => setTimeout(() => m.restore(devContext()), 600));
 } catch {}
+
+// the installed app (home screen) opens from the cached shell when there is no connection; see sw.js
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

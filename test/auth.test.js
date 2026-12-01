@@ -50,11 +50,26 @@ test('without the password nothing but the one login page goes out', async () =>
   }
 });
 
+test('the install files go out without the password, and nothing next to them does', async () => {
+  const types = { '/manifest.webmanifest': /manifest\+json/, '/sw.js': /javascript/, '/icons/icon-192.png': /image\/png/, '/icons/apple-touch-icon.png': /image\/png/ };
+  for (const [path, type] of Object.entries(types)) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get('content-type'), type, path);
+  }
+  const login = await request('/');
+  for (const path of ['/icons/', '/icons/../app.js', '/icons/x.svg', '/manifest.json', '/sw.js.map']) {
+    assert.equal((await request(path)).text, login.text, path);
+  }
+});
+
 test('the login page loads nothing else: inline style and script, allowed by their exact hashes', async () => {
   const page = await request('/');
-  // no other file, font or site: the only addresses in it are the inline icon and the form's own /login
+  // no other file, font or site: the only addresses in it are the inline icon, the form's own /login and the
+  // install files (manifest, home screen icon) that go out without the password
   const refs = [...page.text.matchAll(/(?:src|href|action)="([^"]*)"/g)].map((m) => m[1]);
-  assert.ok(refs.every((ref) => ref === '/login' || ref.startsWith('data:')), refs.join(' '));
+  const install = ['/manifest.webmanifest', '/icons/apple-touch-icon.png'];
+  assert.ok(refs.every((ref) => ref === '/login' || install.includes(ref) || ref.startsWith('data:')), refs.join(' '));
   assert.doesNotMatch(page.text, /fonts\.googleapis|<link rel="stylesheet"|<script [^>]*src=/);
   // what the browser hashes: line endings normalised to LF (a Windows checkout has CRLF in the file)
   assert.ok(!page.text.includes('\r'), 'served with LF line endings, so the hashes below are what the browser computes');

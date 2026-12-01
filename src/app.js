@@ -40,6 +40,7 @@ const CONTENT_TYPES = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
 };
 
 // Everything comes from this server except the fonts (Instrument Sans, DM Mono from Google Fonts).
@@ -151,6 +152,7 @@ export function createApp(store, { password = null, trustProxy = false, devTools
 // ---------------------------------------------------------------- password gate
 
 const SESSION_COOKIE = 'kdp_session';
+const PUBLIC_FILES = /^\/(manifest\.webmanifest|sw\.js|icons\/[\w-]+\.png)$/;
 const SESSION_DAYS = 180;
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const LOGIN_MAX_FAILS = 10;
@@ -173,6 +175,7 @@ const LOGIN_PAGE = (() => {
     `style-src ${hash('style')}`,
     `script-src ${hash('script')}`,
     'img-src data:',
+    "manifest-src 'self'",
     "connect-src 'self'",
     "form-action 'self'",
     "base-uri 'none'",
@@ -242,6 +245,9 @@ function createGate(password, store, trustProxy) {
       sendJson(res, 200, { protected: true });
       return true;
     }
+    // the install files (manifest, home screen icons, service worker) hold only the name and the heart the login
+    // page shows anyway; phones fetch some of them without the cookie, so they go out to anyone
+    if ((req.method === 'GET' || req.method === 'HEAD') && PUBLIC_FILES.test(pathname)) return false;
     // not signed in: nothing of the app goes out. Data requests get a bare 401, any other address the login page
     // (the same page whatever was asked for, so nothing tells which files exist; the link and its #/p/CODE stay)
     const reading = req.method === 'GET' || req.method === 'HEAD';
