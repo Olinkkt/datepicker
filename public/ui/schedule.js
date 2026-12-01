@@ -436,7 +436,7 @@ export function flushOnLeave() {
   fetch(`/api/couples/${v.code}/members/${v.meId}/schedule`, {
     method: 'PUT',
     keepalive: true,
-    headers: memberHeaders(v.meId, true),
+    headers: { 'Content-Type': 'application/json' }, // the session cookie says who it is
     body: JSON.stringify(v.schedule),
   }).then((res) => {
     if (res.ok && !v.saving) {
