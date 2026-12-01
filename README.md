@@ -109,8 +109,8 @@ under a slightly different name is the way back.
   build step. Its first screen is where you create a couple or join one with a code.
 - `public/planner.js` is the scheduling logic (shared by the browser and the tests).
 
-There are no accounts: anyone with a couple's link (and the password) can see it and join while there is room,
-so treat the link like a password. Changes made as a person need that person's key. See [Security](#security).
+There are no accounts: a couple's link (with the password) lets someone join while there is room. Reading the
+couple and changing anything as a person needs that person's key. See [Security](#security).
 
 ## Security
 
@@ -127,6 +127,9 @@ git log after `a544b1d`).
   all at once are limited too. Behind a trusted proxy (`TRUST_PROXY=1`), each visitor is counted separately.
 - **Who you are**: every change made as a person needs their secret key (`X-Member-Key`). Only its hash is
   stored, and it is never sent to anyone else.
+- **Private couples**: reading a couple, group or double date needs one of its people's keys. Without one, the
+  link shows only what joining needs (names, and whether there is room). Calendar files open through a signed link
+  that works for five minutes, because a plain link can't carry the key.
 - **Double dates**: they never send the couples' own codes, so one couple can't reach the other's page. Only
   someone of a couple, with their key, can start or join a double date for it.
 - **Content Security Policy**: strict, with no inline code in the app; the login page's inline style and script
@@ -143,7 +146,7 @@ git log after `a544b1d`).
 
 ### What is still by design
 
-- Anyone with a couple's, group's or double date's code (and the password) can read everything in it and join
-  while there is room. Share links only with the people they are for.
+- Anyone with a couple's or group's link (and the password) can join while there is room, and then sees
+  everything in it. A full couple can't be joined. Share links only with the people they are for.
 - Set `APP_PASSWORD`, and use `https` (for example a tunnel) whenever the app is reachable from outside your home
   network.
