@@ -1529,6 +1529,9 @@ function calendarGrid() {
     if (key === dateKey(now)) classes.push('is-today');
     if (dayEntry(view.schedule, date)) classes.push('is-edited');
     const plans = plansOn(view.couple, key);
+    // a day with an agreed date no longer needs the best-day heart
+    const accepted = plans.some((p) => p.status === ACCEPTED);
+    const showBest = best.has(key) && !accepted;
     const planLabel = plans.map((p) => `, rande: ${p.text} (${p.status === ACCEPTED ? 'domluveno' : 'návrh'})`).join('');
     cells.push(
       h(
@@ -1539,13 +1542,13 @@ function calendarGrid() {
           dataset: { status },
           disabled: plan.past,
           'aria-pressed': String(view.selected === key),
-          'aria-label': `${dayTitle(date)}: ${statusText(plan)}${best.has(key) ? ', jeden z nejlepších dnů' : ''}${dayEntry(view.schedule, date) ? ', upravený den' : ''}${planLabel}`,
+          'aria-label': `${dayTitle(date)}: ${statusText(plan)}${showBest ? ', jeden z nejlepších dnů' : ''}${dayEntry(view.schedule, date) ? ', upravený den' : ''}${planLabel}`,
           onclick: () => selectDay(key),
         },
         i === 0 || date.getDate() === 1 ? h('span', { class: 'cal-mon', 'aria-hidden': 'true' }, MONTHS_SHORT[date.getMonth()]) : null,
         h('span', { class: 'cal-num' }, date.getDate()),
-        best.has(key) ? heart('cal-heart') : null,
-        plans.length ? h('span', { class: `cal-plan${plans.some((p) => p.status === ACCEPTED) ? ' is-set' : ''}`, 'aria-hidden': 'true' }) : null,
+        showBest ? heart('cal-heart') : null,
+        plans.length ? h('span', { class: `cal-plan${accepted ? ' is-set' : ''}`, 'aria-hidden': 'true' }) : null,
       ),
     );
   }
