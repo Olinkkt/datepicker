@@ -16,6 +16,17 @@ before(async () => {
 
 after(() => server.close());
 
+/** A second app for one test, with its own settings (and its own login limit). */
+async function withServer({ store, ...options }, run) {
+  const other = http.createServer(createApp(store ?? (await createStore(null)), options));
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+  try {
+    await run(`http://127.0.0.1:${other.address().port}`);
+  } finally {
+    other.close();
+  }
+}
+
 const request = async (path, { method = 'GET', body, headers = {} } = {}) => {
   const res = await fetch(base + path, { method, redirect: 'manual', headers, body });
   return { status: res.status, text: await res.text(), cookie: res.headers.get('set-cookie'), location: res.headers.get('location'), csp: res.headers.get('content-security-policy') };
@@ -79,11 +90,60 @@ test('the right password opens everything; the cookie is not the password', asyn
   assert.match(out.cookie, /Max-Age=0/);
 });
 
-test('a plain form post works too, and HTTPS gets a Secure cookie', async () => {
+test('a plain form post works too; X-Forwarded-Proto counts only behind a trusted proxy', async () => {
   const form = await request('/login', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-Proto': 'https' }, body: `password=${encodeURIComponent(PASSWORD)}` });
   assert.equal(form.status, 303);
   assert.equal(form.location, '/');
-  assert.match(form.cookie, /; Secure$/);
+  assert.doesNotMatch(form.cookie, /Secure/, 'anyone can send that header');
+
+  await withServer({ password: PASSWORD, trustProxy: true }, async (other) => {
+    const res = await fetch(`${other}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-Proto': 'https' }, body: `password=${PASSWORD}` });
+    assert.match(res.headers.get('set-cookie'), /; Secure$/);
+    assert.match(res.headers.get('strict-transport-security'), /^max-age=\d+$/);
+  });
+});
+
+test('every login is its own session; logging out ends it on the server', async () => {
+  const one = (await login(PASSWORD)).cookie.split(';')[0];
+  const two = (await login(PASSWORD)).cookie.split(';')[0];
+  assert.notEqual(one, two);
+  await request('/logout', { method: 'POST', headers: { Cookie: one } });
+  assert.equal((await request('/api/auth', { headers: { Cookie: one } })).status, 401, 'a copied cookie stops working');
+  assert.equal((await request('/api/auth', { headers: { Cookie: two } })).status, 200, 'other logins stay');
+});
+
+test('a new password ends every session; the same one keeps them across restarts', async () => {
+  const store = await createStore(null);
+  let cookie;
+  await withServer({ password: 'stare-heslo', store }, async (url) => {
+    const res = await fetch(`${url}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: '{"password":"stare-heslo"}' });
+    cookie = res.headers.get('set-cookie').split(';')[0];
+  });
+  assert.ok(!JSON.stringify(store.data).includes('stare-heslo'), 'the password is not stored');
+  await withServer({ password: 'stare-heslo', store }, async (url) => {
+    assert.equal((await fetch(`${url}/api/auth`, { headers: { Cookie: cookie } })).status, 200);
+  });
+  await withServer({ password: 'nove-heslo', store }, async (url) => {
+    assert.equal((await fetch(`${url}/api/auth`, { headers: { Cookie: cookie } })).status, 401);
+  });
+});
+
+test('guesses sent all at once still stop at 10', async () => {
+  await withServer({ password: PASSWORD }, async (url) => {
+    const guess = (i) => fetch(`${url}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ password: `guess-${i}` }) });
+    const statuses = (await Promise.all(Array.from({ length: 30 }, (_, i) => guess(i)))).map((r) => r.status);
+    assert.equal(statuses.filter((s) => s === 401).length, 10);
+    assert.equal(statuses.filter((s) => s === 429).length, 20);
+  });
+});
+
+test('behind a trusted proxy each visitor is limited on their own', async () => {
+  await withServer({ password: PASSWORD, trustProxy: true }, async (url) => {
+    const guess = (ip) => fetch(`${url}/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Forwarded-For': ip }, body: '{"password":"nope"}' });
+    for (let i = 0; i < 10; i++) await guess('203.0.113.7');
+    assert.equal((await guess('203.0.113.7')).status, 429);
+    assert.equal((await guess('198.51.100.2')).status, 401, 'someone else can still try');
+  });
 });
 
 test('guessing is cut off after 10 wrong tries', async () => {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
 import { calendarFile } from './ics.js';
@@ -17,6 +17,10 @@ const MAX_BODY_BYTES = 256 * 1024;
 const MAX_NAME = 40;
 const MAX_NOTE = 140;
 const KEEP_PAST_DAYS = 30;
+const CREATE_WINDOW_MS = 60 * 60_000;
+const MAX_CREATES = 30; // new couples, groups and double dates per address per hour
+const MAX_DOUBLES = 20; // double dates per couple
+const HSTS = 'max-age=15552000'; // 180 days
 
 const MAX_WEEKLY = 100;
 const MAX_DAYS = 400;
@@ -111,15 +115,21 @@ export async function createStore(file) {
   };
 }
 
-/** `password`: when set, everything but the login page needs it (see the gate below). */
-export function createApp(store, { password = null } = {}) {
-  const gate = createGate(password);
+/**
+ * `password`: when set, everything but the login page needs it (see the gate below).
+ * `trustProxy`: the app runs behind a reverse proxy or tunnel that sets X-Forwarded-For and X-Forwarded-Proto;
+ * only then are those headers believed (anyone can send them).
+ */
+export function createApp(store, { password = null, trustProxy = false } = {}) {
+  const gate = createGate(password, store, trustProxy);
+  const creates = createLimiter(MAX_CREATES, CREATE_WINDOW_MS);
   return async function handle(req, res) {
     try {
+      if (isHttps(req, trustProxy)) res.setHeader('Strict-Transport-Security', HSTS);
       const url = new URL(req.url, 'http://localhost');
       if (await gate(req, res, url)) return; // answered: the login page, a login, or a refusal
       if (url.pathname.startsWith('/api/')) {
-        await handleApi(req, res, url, store);
+        await handleApi(req, res, url, store, () => creates(clientIp(req, trustProxy)));
       } else if (req.method === 'GET' || req.method === 'HEAD') {
         await serveStatic(req, res, url.pathname);
       } else {
@@ -178,11 +188,11 @@ function sendLoginPage(req, res) {
 }
 
 /**
- * Everything behind one shared password. A correct password sets a cookie holding a signature derived from
- * the password (never the password itself), so it survives restarts, and changing the password logs everyone out.
+ * Everything behind one shared password. A correct password starts a session: a random id in a cookie, kept
+ * (hashed) on the server, so logging out ends it for good. Changing the password ends every session.
  * Returns a handler that answers the request itself (true) or lets it through (false).
  */
-function createGate(password) {
+function createGate(password, store, trustProxy) {
   if (!password) {
     return async (req, res, url) => {
       if (url.pathname !== '/api/auth') return false;
@@ -190,47 +200,39 @@ function createGate(password) {
       return true;
     };
   }
-  const session = createHmac('sha256', password).update('kebabkuv-date-picker:session:v1').digest('base64url');
   const digest = (value) => createHash('sha256').update(String(value)).digest();
-  const fails = new Map(); // ip -> { count, since }
+  const sessions = createSessions(store, password);
+  const fails = createLimiter(LOGIN_MAX_FAILS, LOGIN_WINDOW_MS);
 
-  const signedIn = (req) => {
-    const value = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-    return Boolean(value) && timingSafeEqual(digest(value), digest(session));
-  };
-  const cookie = (req, value, maxAge) => {
-    const https = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
-    return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${https ? '; Secure' : ''}`;
-  };
+  const sessionOf = (req) => parseCookies(req.headers.cookie)[SESSION_COOKIE] ?? '';
+  const cookie = (req, value, maxAge) =>
+    `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req, trustProxy) ? '; Secure' : ''}`;
 
   return async (req, res, url) => {
     const { pathname } = url;
     if (pathname === '/login' && req.method === 'POST') {
-      const ip = req.socket.remoteAddress ?? '';
-      const record = fails.get(ip);
-      if (record && Date.now() - record.since > LOGIN_WINDOW_MS) fails.delete(ip);
-      if ((fails.get(ip)?.count ?? 0) >= LOGIN_MAX_FAILS) throw new HttpError(429, 'Moc pokusů. Zkus to znovu za čtvrt hodiny.');
+      const ip = clientIp(req, trustProxy);
+      // the try counts before anything is read, so many guesses sent at once can't all slip past the limit
+      if (!fails(ip)) throw new HttpError(429, 'Moc pokusů. Zkus to znovu za čtvrt hodiny.');
       const { password: given } = await readForm(req);
       const wantsJson = (req.headers.accept ?? '').includes('application/json');
       if (typeof given !== 'string' || !timingSafeEqual(digest(given), digest(password))) {
-        const now = fails.get(ip) ?? { count: 0, since: Date.now() };
-        now.count += 1;
-        fails.set(ip, now);
         if (wantsJson) throw new HttpError(401, 'Špatné heslo.');
         redirect(res, '/');
         return true;
       }
-      fails.delete(ip);
-      const headers = { 'Set-Cookie': cookie(req, session, SESSION_DAYS * 86_400) };
+      fails.reset(ip);
+      const headers = { 'Set-Cookie': cookie(req, sessions.create(), SESSION_DAYS * 86_400) };
       if (wantsJson) sendJson(res, 200, { ok: true }, headers);
       else redirect(res, '/', headers);
       return true;
     }
     if (pathname === '/logout' && req.method === 'POST') {
+      sessions.remove(sessionOf(req));
       redirect(res, '/', { 'Set-Cookie': cookie(req, '', 0) });
       return true;
     }
-    if (signedIn(req)) {
+    if (sessions.has(sessionOf(req))) {
       if (pathname !== '/api/auth' || req.method !== 'GET') return false;
       sendJson(res, 200, { protected: true });
       return true;
@@ -242,6 +244,78 @@ function createGate(password) {
     sendLoginPage(req, res);
     return true;
   };
+}
+
+const MAX_SESSIONS = 1000;
+
+/**
+ * Login sessions, saved with the data so a restart keeps people logged in. Only hashes of the ids are stored.
+ * The data also keeps a salted scrypt check of the password: when it no longer matches, every session ends.
+ */
+function createSessions(store, password) {
+  const auth = store.data.auth;
+  const check = (salt) => scryptSync(password, Buffer.from(salt, 'base64'), 32);
+  const same = typeof auth?.salt === 'string' && typeof auth.check === 'string' && timingSafeEqual(check(auth.salt), Buffer.from(auth.check, 'base64'));
+  if (!same) {
+    const salt = randomBytes(16).toString('base64');
+    store.data.auth = { salt, check: check(salt).toString('base64'), sessions: {} };
+    store.save();
+  }
+  const sessions = store.data.auth.sessions;
+  const id = (value) => createHash('sha256').update(value).digest('base64url');
+  return {
+    create() {
+      const now = Date.now();
+      for (const [key, until] of Object.entries(sessions)) if (until <= now) delete sessions[key];
+      const oldest = Object.entries(sessions).sort((a, b) => a[1] - b[1]);
+      for (const [key] of oldest.slice(0, Math.max(0, oldest.length - MAX_SESSIONS + 1))) delete sessions[key];
+      const value = randomBytes(32).toString('base64url');
+      sessions[id(value)] = now + SESSION_DAYS * 86_400_000;
+      store.save();
+      return value;
+    },
+    has(value) {
+      const key = value ? id(value) : null;
+      return Boolean(key) && Object.hasOwn(sessions, key) && sessions[key] > Date.now();
+    },
+    remove(value) {
+      if (!value || !Object.hasOwn(sessions, id(value))) return;
+      delete sessions[id(value)];
+      store.save();
+    },
+  };
+}
+
+/**
+ * Counts tries per address within a window: calling it counts one and says whether that one is still allowed.
+ * `reset(key)` forgets an address. Old entries are dropped as it goes, so the map stays small.
+ */
+function createLimiter(max, windowMs) {
+  const seen = new Map(); // key -> { count, since }
+  const allow = (key) => {
+    const now = Date.now();
+    if (seen.size > 10_000) for (const [k, r] of seen) if (now - r.since > windowMs) seen.delete(k);
+    let record = seen.get(key);
+    if (!record || now - record.since > windowMs) seen.set(key, (record = { count: 0, since: now }));
+    if (record.count >= max) return false;
+    record.count += 1;
+    return true;
+  };
+  allow.reset = (key) => seen.delete(key);
+  return allow;
+}
+
+/** The visitor's address: the socket's, or behind a trusted proxy the one it adds last to X-Forwarded-For. */
+function clientIp(req, trustProxy) {
+  if (trustProxy) {
+    const hops = String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (hops.length) return hops.at(-1);
+  }
+  return req.socket.remoteAddress ?? '';
+}
+
+function isHttps(req, trustProxy) {
+  return Boolean(req.socket.encrypted) || (trustProxy && req.headers['x-forwarded-proto'] === 'https');
 }
 
 function parseCookies(header = '') {
@@ -267,7 +341,7 @@ async function readForm(req) {
   return Object.fromEntries(new URLSearchParams(raw));
 }
 
-async function handleApi(req, res, url, store) {
+async function handleApi(req, res, url, store, mayCreate = () => true) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', 'couples', code, 'members', id, 'schedule']
   const { couples } = store.data;
   if (parts[1] !== 'couples') throw new HttpError(404, 'Nenalezeno.');
@@ -277,6 +351,7 @@ async function handleApi(req, res, url, store) {
   // POST /api/couples  { name, kind?: 'couple' | 'group', title? }  or  { kind: 'double', from: coupleCode }
   if (parts.length === 2) {
     if (req.method !== 'POST') throw new HttpError(405, 'Tahle metoda tu není povolená.');
+    if (!mayCreate()) throw new HttpError(429, 'Vytvořil(a) jsi toho teď moc. Zkus to znovu za hodinu.');
     const body = await readJson(req);
     const kind = body.kind ?? COUPLE;
     const base = { code: newCode(couples), createdAt: new Date().toISOString(), members: [], schedules: {}, ideas: [], votes: {}, plans: [] };
@@ -284,6 +359,7 @@ async function handleApi(req, res, url, store) {
       const from = coupleByCode(couples, body.from);
       if (!from || kindOf(from) !== COUPLE) throw new HttpError(404, 'Váš pár jsme nenašli.');
       actingMember(req, couples, from, body.memberId); // only someone of that couple starts one for it
+      roomForDouble(from);
       const double = { ...base, kind: DOUBLE, links: [from.code] };
       delete double.schedules; // the schedules stay in the couples
       linkCouple(double, from, couples);
@@ -343,6 +419,7 @@ async function handleApi(req, res, url, store) {
     actingMember(req, couples, other, body.memberId); // a couple is joined by one of its own people
     if (couple.links.includes(other.code)) throw new HttpError(409, 'Tenhle pár už tu je.');
     if (couple.links.length >= 2) throw new HttpError(409, 'Dvojité rande už má oba páry.');
+    roomForDouble(other);
     couple.links.push(other.code);
     linkCouple(couple, other, couples);
     syncDouble(couple, couples);
@@ -579,6 +656,10 @@ function cleanTitle(value) {
   return title;
 }
 
+function roomForDouble(couple) {
+  if ((couple.doubles ?? []).length >= MAX_DOUBLES) throw new HttpError(409, `Jeden pár může mít nejvýš ${MAX_DOUBLES} dvojitých rande.`);
+}
+
 /** A couple remembers its double dates, so its page can list them. */
 function linkCouple(double, couple, couples) {
   couple.doubles = [...new Set([...(couple.doubles ?? []), double.code])];
@@ -700,6 +781,8 @@ async function readBody(req) {
 }
 
 async function readJson(req) {
+  // only JSON: a plain form or text body from another site never gets here
+  if (!(req.headers['content-type'] ?? '').startsWith('application/json')) throw new HttpError(415, 'Data musí být JSON.');
   const raw = await readBody(req);
   try {
     const body = JSON.parse(raw || '{}');

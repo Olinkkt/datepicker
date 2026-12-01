@@ -14,13 +14,20 @@ try {
 const port = Number(process.env.PORT) || 3000;
 const dataFile = process.env.DATA_FILE || path.join(root, 'data', 'db.json');
 
-const store = await createStore(dataFile);
 const password = process.env.APP_PASSWORD || null;
-const server = http.createServer(createApp(store, { password }));
+const trustProxy = process.env.TRUST_PROXY === '1';
+if (!password && process.env.ALLOW_NO_PASSWORD !== '1') {
+  console.error('APP_PASSWORD není nastavené, takže se aplikace nespustí (viz .env.example).');
+  console.error('Bez hesla ji spustíš jen s ALLOW_NO_PASSWORD=1.');
+  process.exit(1);
+}
+
+const store = await createStore(dataFile);
+const server = http.createServer(createApp(store, { password, trustProxy }));
 
 server.listen(port, () => {
   console.log(`Kebábkův date picker běží na http://localhost:${port}`);
-  if (!password) console.warn('Pozor: APP_PASSWORD není nastavené, aplikace je bez hesla (viz .env.example).');
+  if (!password) console.warn('Pozor: aplikace běží bez hesla (ALLOW_NO_PASSWORD=1).');
 });
 
 async function shutdown() {

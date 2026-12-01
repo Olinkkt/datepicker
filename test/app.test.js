@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp, createStore } from '../src/app.js';
-import { call } from './helpers.js';
+import { call, keys } from './helpers.js';
 
 let server;
 let base;
@@ -148,4 +148,26 @@ test('only the person themselves can act as them: their key, never shown to othe
   assert.deepEqual(JSON.parse(text).couple.members.map((m) => m.claimed), [true, true]);
   // a key is handed out once: nobody can take Anna's over
   assert.equal((await api(`/api/couples/${couple.code}/members/${memberId}/key`, 'POST', {})).status, 409);
+});
+
+test('JSON endpoints take only JSON', async () => {
+  const { couple, memberId } = await createCouple();
+  const res = await fetch(`${base}/api/couples/${couple.code}/members/${memberId}/schedule`, {
+    method: 'PUT', headers: { 'Content-Type': 'text/plain', 'X-Member-Key': keys.get(memberId) }, body: '{}',
+  });
+  assert.equal(res.status, 415);
+});
+
+test('one address can create only so much', async () => {
+  const other = http.createServer(createApp(await createStore(null)));
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${other.address().port}`;
+    const statuses = [];
+    for (let i = 0; i < 31; i++) statuses.push((await call(url, '/api/couples', 'POST', { name: `Anna ${i}` })).status);
+    assert.equal(statuses.filter((s) => s === 201).length, 30);
+    assert.equal(statuses.at(-1), 429);
+  } finally {
+    other.close();
+  }
 });
