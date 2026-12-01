@@ -2454,3 +2454,202 @@ html:has(dialog.onboarding[open]) {
     transition: none;
   }
 }
+
+/* ------------------------------------------------------------ the match screen */
+
+.match-dialog {
+  position: fixed;
+  width: min(440px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid color-mix(in oklab, var(--accent) 25%, var(--line));
+  border-radius: 32px;
+  background:
+    radial-gradient(110% 60% at 50% 0%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 70%),
+    var(--surface);
+  color: var(--ink);
+  box-shadow: 0 30px 90px -20px color-mix(in oklab, var(--accent) 45%, rgb(0 0 0 / 50%));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.match-dialog::backdrop {
+  background: color-mix(in oklab, var(--bg) 55%, rgb(60 10 30 / 45%));
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+html:has(dialog.match-dialog[open]) {
+  overflow: hidden;
+}
+
+.match-content {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 2rem 1.5rem 1.5rem;
+  text-align: center;
+}
+
+.match-content > p {
+  margin: 0;
+}
+
+.match-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--accent);
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.match-kicker .heart {
+  width: 18px;
+  height: 18px;
+  animation: beat 1.6s ease-in-out infinite;
+}
+
+.match-emoji {
+  --tone: var(--accent);
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  margin: 0.5rem 0 0.25rem;
+  border-radius: 42% 58% 55% 45% / 50% 45% 55% 50%;
+  background: color-mix(in oklab, var(--tone) 24%, var(--surface));
+  box-shadow: 0 0 0 8px color-mix(in oklab, var(--tone) 10%, transparent), inset 0 -6px 16px color-mix(in oklab, var(--tone) 18%, transparent);
+  font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif;
+  font-size: 3.25rem;
+  line-height: 1;
+  animation: match-pop 600ms var(--ease-out) both 120ms;
+}
+
+.match-emoji.tone-1 { --tone: color-mix(in oklab, var(--accent) 70%, #ff9a6b); }
+.match-emoji.tone-2 { --tone: color-mix(in oklab, var(--accent) 70%, #b07cff); }
+.match-emoji.tone-3 { --tone: color-mix(in oklab, var(--accent) 80%, #ffcf6b); }
+
+@keyframes match-pop {
+  0% { transform: scale(0.4) rotate(-12deg); opacity: 0; }
+  60% { transform: scale(1.08) rotate(4deg); opacity: 1; }
+  100% { transform: none; }
+}
+
+.match-content h2 {
+  margin: 0;
+  font-size: clamp(1.625rem, 6vw, 2rem);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.match-slot {
+  display: grid;
+  gap: 0.25rem;
+  width: 100%;
+  margin-top: 1rem;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: color-mix(in oklab, var(--bg) 60%, var(--surface));
+  text-align: left;
+}
+
+.match-slot p {
+  margin: 0;
+}
+
+.match-slot.free {
+  border-color: color-mix(in oklab, var(--both) 45%, var(--line));
+}
+
+.match-slot.maybe {
+  border-color: color-mix(in oklab, var(--maybe) 50%, var(--line));
+}
+
+.match-slot__label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.match-slot.free .match-slot__label {
+  color: var(--free-ink);
+}
+
+.match-slot__day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.match-slot__time {
+  font-variant-numeric: tabular-nums;
+}
+
+.match-slot__note {
+  color: var(--maybe-ink);
+  font-size: 0.875rem;
+}
+
+.match-actions {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
+.match-actions .btn {
+  width: 100%;
+  min-height: 48px;
+}
+
+.match-actions .link {
+  justify-self: center;
+  margin-top: 0.125rem;
+}
+
+.match-hearts {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.match-float {
+  position: absolute;
+  left: var(--x);
+  bottom: -30px;
+  width: 22px;
+  height: 22px;
+  fill: var(--accent);
+  opacity: 0;
+  animation: match-float 2.4s var(--ease-out) var(--d) both;
+}
+
+@keyframes match-float {
+  0% { opacity: 0; transform: translateY(0) scale(var(--s)); }
+  20% { opacity: 0.55; }
+  100% { opacity: 0; transform: translateY(-420px) rotate(var(--r)) scale(var(--s)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .match-emoji,
+  .match-kicker .heart {
+    animation: none;
+  }
+}

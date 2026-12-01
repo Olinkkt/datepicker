@@ -1,11 +1,11 @@
 import {
   BUSY, CUSTOM, DAY_END, DAY_START, FREE, MAYBE,
   addDays, curfewOn, dateKey, dayEntry, dayPlan, findBestDays, formatTime, normalizeSchedule, ownRangesOn, parseDateKey,
-  pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, weekday, weeklyRanges,
+  pad, parseTime, rangesOn, readRange, startOfDay, startOfWeek, suggestSlots, weekday, weeklyRanges,
 } from './planner.js';
 import {
   ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, answersOf, deckFor, matchesOf, needed, plansOf, plansOn,
-  voteOf, waitingOn,
+  voteOf, waitingOn, wantedBy,
 } from './ideas.js';
 
 const app = document.getElementById('app');
@@ -2064,7 +2064,7 @@ function ideaLists() {
 
   // a new match: announce it once (the partner's swipe arrives with the poll)
   const newest = matches.find((i) => fresh.has(i.id));
-  if (newest) toast(view.couple.members.length > 2 ? `Shoda! Většina chce: ${newest.text}` : `Shoda! Oba chcete: ${newest.text}`, 'match', 3500);
+  if (newest) queueMatch(newest);
   return out;
 }
 
@@ -2160,6 +2160,177 @@ function toneOf(idea) {
   let n = 0;
   for (const ch of String(idea.id)) n = (n * 31 + ch.charCodeAt(0)) | 0;
   return Math.abs(n) % 4;
+}
+
+// ---------------------------------------------------------------- the match screen
+
+/** A new match gets its own moment, with the soonest time you can all make; a toast when that would get in the way. */
+function queueMatch(idea) {
+  const v = view;
+  const text = v.couple.members.length > 2 ? `Shoda! Většina chce: ${idea.text}` : `Shoda! Oba chcete: ${idea.text}`;
+  if (v.matchDialog || v.onboarding || activePlanFor(v.couple, idea.id, todayKey())) {
+    toast(text, 'match', 3500);
+    return;
+  }
+  v.matchDialog = 'pending';
+  // let the swiped card fly off first
+  setTimeout(() => {
+    if (view !== v) return;
+    if (v.onboarding || document.querySelector('dialog[open]')) {
+      v.matchDialog = null;
+      toast(text, 'match', 3500);
+      return;
+    }
+    showMatch(idea);
+  }, reducedMotion() ? 50 : 380);
+}
+
+function showMatch(idea) {
+  const v = view;
+  const state = { idea, slots: suggestSlots(people(), { days: PLAN_DAYS, limit: 5 }), index: 0, busy: false };
+  const dialog = h('dialog', { class: 'match-dialog', 'aria-labelledby': 'match-h' });
+  dialog.addEventListener('cancel', (e) => {
+    e.preventDefault();
+    closeMatch();
+  });
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) closeMatch(); // a click on the backdrop
+  });
+  v.matchDialog = { dialog, state };
+  document.body.append(dialog);
+  drawMatch();
+  dialog.showModal();
+  animateDialog(dialog, true);
+}
+
+function matchHearts() {
+  if (reducedMotion()) return null;
+  return h(
+    'div',
+    { class: 'match-hearts', 'aria-hidden': 'true' },
+    Array.from({ length: 12 }, (_, i) => {
+      const el = heart('match-float');
+      el.style.setProperty('--x', `${4 + ((i * 37) % 92)}%`);
+      el.style.setProperty('--s', String(0.5 + ((i * 7) % 6) / 8));
+      el.style.setProperty('--d', `${(i * 130) % 1400}ms`);
+      el.style.setProperty('--r', `${((i * 23) % 40) - 20}deg`);
+      return el;
+    }),
+  );
+}
+
+function drawMatch() {
+  const m = view?.matchDialog;
+  if (!m?.dialog) return;
+  const { idea, slots, index, busy } = m.state;
+  const slot = slots[index];
+  const fans = wantedBy(view.couple, idea.id).map((x) => x.name);
+  const who = view.couple.members.length > 2 ? `Chce to ${joinNames(fans)}.` : `${Everyone()} to chcete.`;
+
+  let body;
+  if (!slot) {
+    body = [
+      h('div', { class: 'match-slot is-empty' },
+        h('p', { class: 'match-slot__label' }, 'Kdy na to?'),
+        h('p', null, `V příštích 4 týdnech nemáte ${everyone()} volné ani 2 hodiny v kuse.`),
+      ),
+      h('div', { class: 'match-actions' },
+        h('button', { type: 'button', class: 'btn primary', onclick: pickOwnDay }, 'Vybrat den ručně'),
+        h('button', { type: 'button', class: 'link', onclick: () => closeMatch() }, 'Později'),
+      ),
+    ];
+  } else {
+    const last = index === slots.length - 1;
+    body = [
+      h('div', { class: `match-slot ${slot.status}`, 'aria-live': 'polite' },
+        h('p', { class: 'match-slot__label' }, index === 0 ? 'Nejbližší společné volno' : `Další možnost · ${index + 1} z ${slots.length}`),
+        h('p', { class: 'match-slot__day' }, dayTitle(slot.date), h('span', { class: 'chip' }, relativeDay(slot.date))),
+        h('p', { class: 'match-slot__time' }, h('strong', null, `v ${formatTime(slot.start)}`), h('span', { class: 'muted' }, ` · volno ${timeRange(slot.from, slot.to)}`)),
+        slot.status === MAYBE
+          ? h('p', { class: 'match-slot__note' }, `Záleží na: ${slot.dependsOn.map((d) => (d.note ? `${d.name} (${d.note})` : d.name)).join(', ')}`)
+          : null,
+      ),
+      h('div', { class: 'match-actions' },
+        h('button', { type: 'button', class: 'btn primary match-propose', disabled: busy, onclick: proposeMatch },
+          busy ? 'Posílám…' : `Navrhnout: ${proposeDay(slot.date)} ${formatTime(slot.start)}`),
+        h('button', { type: 'button', class: 'btn', disabled: busy, onclick: last ? pickOwnDay : nextSlot }, last ? 'Vybrat jiný den' : 'Jiný termín'),
+        h('button', { type: 'button', class: 'link', disabled: busy, onclick: () => closeMatch() }, 'Později'),
+      ),
+    ];
+  }
+
+  const hearts = m.drawn ? m.dialog.querySelector('.match-hearts') : matchHearts(); // they play once, not on every redraw
+  m.dialog.replaceChildren();
+  append(m.dialog, [
+    hearts,
+    h('div', { class: 'match-content' },
+      h('p', { class: 'match-kicker' }, heart(), 'Je to shoda'),
+      h('span', { class: `match-emoji tone-${toneOf(idea)}`, 'aria-hidden': 'true' }, emojiOf(idea)),
+      h('h2', { id: 'match-h', tabindex: -1 }, idea.text),
+      h('p', { class: 'muted' }, who),
+      body,
+    ),
+  ]);
+  m.dialog.querySelector('.match-propose, .btn.primary')?.focus();
+  m.drawn = true;
+}
+
+/** "dnes", "zítra", else the day's name: "středa". */
+function proposeDay(date) {
+  const near = relativeDay(date);
+  return near === 'dnes' || near === 'zítra' ? near : DAY_LONG[weekday(date)];
+}
+
+function nextSlot() {
+  const m = view.matchDialog;
+  m.state.index += 1;
+  drawMatch();
+}
+
+async function proposeMatch() {
+  const v = view;
+  const m = v.matchDialog;
+  const { idea, slots, index } = m.state;
+  const slot = slots[index];
+  m.state.busy = true;
+  drawMatch();
+  try {
+    const body = { memberId: v.meId, ideaId: idea.id, date: dateKey(slot.date), time: slot.start };
+    const { couple } = await api(`/couples/${v.code}/plans`, { method: 'POST', body });
+    if (view !== v) return;
+    applyCouple(couple);
+    await closeMatch();
+    refreshAll(true);
+    toast(`Návrh poslán. ${capitalize(theOthers())} ho uvidí a odpoví.`, 'saved', 3000);
+  } catch (err) {
+    if (view !== v) return;
+    await closeMatch();
+    toast(err.message, 'error', 3500);
+    refreshAll(true);
+  }
+}
+
+/** The usual "Do kalendáře" form under the match, for a day of your own choosing. */
+async function pickOwnDay() {
+  const idea = view.matchDialog.state.idea;
+  await closeMatch();
+  view.planning = idea.id;
+  refreshIdeas(true);
+  const form = document.querySelector('#idea-lists .plan-form');
+  form?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
+  focusIn('#idea-lists .plan-form');
+}
+
+function closeMatch() {
+  const v = view;
+  const m = v?.matchDialog;
+  if (!m?.dialog || m.closing) return Promise.resolve();
+  m.closing = true;
+  return animateDialog(m.dialog, false).then(() => {
+    m.dialog.close();
+    m.dialog.remove();
+    if (v.matchDialog === m) v.matchDialog = null;
+  });
 }
 
 // ---------------------------------------------------------------- plans: matched ideas on the calendar
