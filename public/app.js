@@ -845,7 +845,7 @@ function whoMenu(mine) {
     { id: 'who-menu', class: 'who-menu', popover: 'auto', 'aria-label': mine.name },
     h('div', { class: 'who-menu__head' }, h('span', { class: 'who-avatar is-big', 'aria-hidden': 'true' }, initial(mine.name)), h('strong', null, mine.name)),
     h('button', { type: 'button', class: 'who-menu__item', onclick: () => { menu.hidePopover(); copyPersonalLink(); } },
-      h('span', null, 'Další zařízení'), h('span', { class: 'small muted' }, 'Zkopíruje tvůj osobní odkaz')),
+      h('span', null, 'Další zařízení'), h('span', { class: 'small muted' }, 'Odkaz jen pro tebe, nikomu ho neposílej')),
   );
   return [
     h('button', { type: 'button', class: 'who-avatar', popovertarget: 'who-menu', 'aria-label': `${mine.name}: možnosti` }, initial(mine.name)),
@@ -880,7 +880,7 @@ async function copyPersonalLink() {
     document.execCommand('copy');
     field.remove();
   }
-  toast('Tvůj osobní odkaz je zkopírovaný. Otevři ho na svém dalším zařízení a nikomu ho neposílej.', '', 6000);
+  toast('Odkaz zkopírovaný', 'saved', 2000);
 }
 
 function spaceHeading() {
