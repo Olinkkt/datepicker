@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUSY, CUSTOM, FREE, MAYBE, curfewOn, dayPlan, emptySchedule, findBestDays, parseTime, rangesOn, readRange, weekday,
+  BUSY, CUSTOM, FREE, MAYBE, curfewOn, dayPlan, emptySchedule, findBestDays, parseTime, rangesOn, readRange, suggestSlots, suggestedStart, weekday,
 } from '../public/planner.js';
 
 // Monday 7 December 2026, 07:00 local time
@@ -138,4 +138,26 @@ test('"can" times typed for a date mean only then, and that date comes first', (
   // "Můžu" for the whole date also lifts it above other free days
   const c = schedule({ days: { [key(3)]: { mode: FREE } } });
   assert.equal(findBestDays([{ name: 'C', schedule: c }], { now: MONDAY, days: 7, limit: 1 })[0].date.getDate(), 10);
+});
+
+test('a suggested start is after work on weekdays and after lunch at the weekend, inside the window', () => {
+  assert.equal(suggestedStart(day(0), t(8), t(24)), t(17)); // Monday
+  assert.equal(suggestedStart(day(5), t(8), t(24)), t(14)); // Saturday
+  assert.equal(suggestedStart(day(0), t(19), t(24)), t(19)); // opens after the preferred start
+  assert.equal(suggestedStart(day(0), t(8), t(12)), t(10)); // ends before it: as late as fits two hours
+  assert.equal(suggestedStart(day(0), t(9), t(10, 30)), t(9)); // shorter than a date: from the start
+});
+
+test('suggested slots are the soonest surely-free days first, then the "depends" ones', () => {
+  const busyMonTue = schedule({ days: { [key(0)]: { mode: BUSY }, [key(1)]: { mode: MAYBE, note: 'trénink' } } });
+  const people = [{ name: 'Anna', schedule: busyMonTue }, { name: 'Tomáš', schedule: schedule() }];
+  const slots = suggestSlots(people, { now: MONDAY, limit: 3 });
+  assert.deepEqual(slots.map((s) => s.date.getDate()), [9, 10, 11]);
+  assert.ok(slots.every((s) => s.status === FREE));
+  assert.equal(slots[0].start, t(17));
+
+  const allMaybe = schedule({ weekly: [0, 1, 2, 3, 4, 5, 6].map((d) => ({ day: d, from: 0, to: t(24), kind: MAYBE, note: '' })) });
+  const maybes = suggestSlots([{ name: 'Anna', schedule: allMaybe }, { name: 'Tomáš', schedule: schedule() }], { now: MONDAY, limit: 2 });
+  assert.equal(maybes[0].status, MAYBE);
+  assert.equal(maybes[0].date.getDate(), 7);
 });

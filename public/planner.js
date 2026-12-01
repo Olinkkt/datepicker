@@ -271,3 +271,30 @@ export function findBestDays(people, { now = new Date(), days = 28, limit = 5 } 
   found.sort((a, b) => rank(a) - rank(b) || chosen(a) - chosen(b) || length(b) - length(a) || a.date - b.date);
   return found.slice(0, limit);
 }
+
+// ---------------------------------------------------------------- a time to suggest for a match
+
+/** When a date usually starts: after work on weekdays, after lunch at the weekend. */
+export const PREFERRED_START = { weekday: 17 * 60, weekend: 14 * 60 };
+export const SUGGESTED_LENGTH = 2 * 60;
+
+/**
+ * The start to suggest inside a free window: the preferred start of that day when the window has room
+ * for a date after it, else as late as still leaves a whole date, but never before the window opens.
+ */
+export function suggestedStart(date, from, to) {
+  const preferred = weekday(date) >= 5 ? PREFERRED_START.weekend : PREFERRED_START.weekday;
+  const latest = Math.max(from, to - SUGGESTED_LENGTH);
+  return Math.min(Math.max(from, preferred), latest);
+}
+
+/**
+ * Times to suggest for a match, soonest first: days when everyone is surely free, then the "depends" ones.
+ * Each item: { date, status, from, to, start, dependsOn }.
+ */
+export function suggestSlots(people, { now = new Date(), days = 28, limit = 5 } = {}) {
+  const found = findBestDays(people, { now, days, limit: days });
+  const rank = (d) => (d.status === FREE ? 0 : 1);
+  found.sort((a, b) => rank(a) - rank(b) || a.date - b.date);
+  return found.slice(0, limit).map((d) => ({ ...d, start: suggestedStart(d.date, d.from, d.to) }));
+}
