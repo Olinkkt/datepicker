@@ -1,0 +1,17 @@
+# docker compose up -d --build
+# Settings come from .env (copy .env.example). The data lives in the "data" volume.
+services:
+  app:
+    build: .
+    image: kebabkuv-date-picker
+    restart: unless-stopped
+    env_file: .env
+    # only this machine reaches it: put a reverse proxy (Caddy, nginx) or a tunnel in front for https,
+    # and set TRUST_PROXY=1 in .env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - data:/data
+
+volumes:
+  data:
