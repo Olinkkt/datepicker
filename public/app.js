@@ -7,6 +7,7 @@ import {
   ACCEPTED, DECLINED, MAX_IDEA, NO, PROPOSED, YES, activePlanFor, allIdeas, answersOf, deckFor, matchesOf, needed, plansOf, plansOn,
   voteOf, waitingOn, wantedBy,
 } from './ideas.js';
+import { COUPLE, DOUBLE, GROUP, MAX_MEMBERS, kindOf } from './spaces.js';
 
 const app = document.getElementById('app');
 
@@ -179,12 +180,7 @@ function namesLabel(members) {
   return joinNames(members.map((m) => m.name));
 }
 
-// a couple (2), a friend group (up to 8) or a double date (two couples)
-const COUPLE = 'couple';
-const GROUP = 'group';
-const DOUBLE = 'double';
-const MAX_MEMBERS = { [COUPLE]: 2, [GROUP]: 8 };
-const kindOf = (c) => c?.kind ?? COUPLE;
+
 
 /** What a space is called: its own name, "Anna a Tomáš + Eva a Petr", or the names. */
 function spaceTitle(c) {

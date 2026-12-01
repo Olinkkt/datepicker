@@ -8,6 +8,7 @@ import {
   ACCEPTED, DECLINED, MAX_IDEA, MAX_IDEAS, MAX_PLANS, NO, PROPOSED, YES, allIdeas, cleanIdea, hasIdea, isStarterId, matchesOf, planStatusFor,
 } from '../public/ideas.js';
 import { emptySchedule } from '../public/planner.js';
+import { COUPLE, DOUBLE, GROUP, MAX_MEMBERS, kindOf } from '../public/spaces.js';
 
 export { createStore } from './store.js';
 
@@ -684,13 +685,7 @@ function closeClashes(couple, plan) {
 
 // ---------------------------------------------------------------- couples, friend groups and double dates
 
-const COUPLE = 'couple';
-const GROUP = 'group';
-const DOUBLE = 'double';
-const MAX_MEMBERS = { [COUPLE]: 2, [GROUP]: 8 };
 const MAX_TITLE = 60;
-
-const kindOf = (c) => c.kind ?? COUPLE;
 
 function coupleByCode(couples, value) {
   const key = String(value ?? '').trim().toUpperCase();
