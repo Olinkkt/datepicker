@@ -2,7 +2,7 @@
 import { dateKey, normalizeSchedule, startOfWeek } from '../planner.js';
 import { COUPLE, DOUBLE, GROUP } from '../spaces.js';
 import {
-  POLL_MS, account, api, enterOnce, h, heart, loadAccount, mount, namesLabel, setView, storage, submitting, toast,
+  POLL_MS, account, api, append, enterOnce, h, heart, loadAccount, mount, namesLabel, setView, storage, submitting, toast,
   view,
 } from './core.js';
 import { renderWho } from './who.js';
@@ -181,10 +181,10 @@ function renderLanding() {
     logoutLink,
   );
   enterOnce();
-  logoutLink.append(
+  append(logoutLink, [
     account.user ? h('span', { class: 'muted small' }, `Přihlášen(a) jako ${account.user.name} (${account.user.username}) · `) : null,
     logoutButton(),
-  );
+  ]);
 }
 
 /** "Odhlásit se": ends this session on the server, then the login page shows. */
