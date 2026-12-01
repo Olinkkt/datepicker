@@ -567,15 +567,22 @@ function claimWithKey(req, store, claim) {
   return true;
 }
 
-/** The account's couples and groups, and the double dates of its couples: [{ code, memberId, kind }]. */
+/** What a space is called in the menu: its own title, or its people's names. */
+function spaceName(space) {
+  return space.title || space.members.map((m) => m.name).join(', ');
+}
+
+/** The account's couples and groups, and the double dates of its couples: [{ code, memberId, kind, name }]. */
 function spacesOf(req, store) {
   const { couples } = store.data;
   const out = [];
   for (const [code, memberId] of req.memberships) {
     const space = Object.hasOwn(couples, code) ? couples[code] : null;
     if (!space?.members.some((m) => m.id === memberId)) continue;
-    out.push({ code, memberId, kind: kindOf(space) });
-    for (const double of space.doubles ?? []) if (Object.hasOwn(couples, double)) out.push({ code: double, memberId, kind: DOUBLE });
+    out.push({ code, memberId, kind: kindOf(space), name: spaceName(space) });
+    for (const double of space.doubles ?? []) {
+      if (Object.hasOwn(couples, double)) out.push({ code: double, memberId, kind: DOUBLE, name: spaceName(couples[double]) });
+    }
   }
   return out;
 }

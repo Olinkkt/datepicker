@@ -235,8 +235,13 @@ async function route() {
     await api('/me/claim', { method: 'POST', body: { claims: [{ code, memberId: match[2], key: match[3] }] } }).catch(() => {});
     await loadAccount().catch(() => {});
   }
-  if (match) openCouple(match[1].toUpperCase());
-  else renderLanding();
+  if (match) return openCouple(match[1].toUpperCase());
+  if (location.hash === '#/novy' || !account.spaces.length) return renderLanding();
+  // there is no home page: the app opens the space you had open last on this device, or your first one
+  const last = storage.get('open');
+  const space = account.spaces.find((s) => s.code === last) ?? account.spaces.find((s) => s.kind !== DOUBLE) ?? account.spaces[0];
+  history.replaceState(null, '', `#/p/${space.code}`);
+  openCouple(space.code);
 }
 
 /**
@@ -249,7 +254,7 @@ async function bringOldKeys() {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i) ?? '';
-      if (/^kdy-na-rande:(me|key|home|last)/.test(key)) old.push(key);
+      if (/^kdy-na-rande:(me|key|home|last)[:-]?/.test(key) && key !== 'kdy-na-rande:open') old.push(key);
       const match = key.match(/^kdy-na-rande:me:([A-Z0-9]+)$/);
       const memberId = match && localStorage.getItem(key);
       const memberKey = memberId && localStorage.getItem(`kdy-na-rande:key:${memberId}`);
@@ -273,9 +278,6 @@ async function start() {
   } catch {
     /* offline: the pages say so when they load */
   }
-  // opening the app with just one couple or group goes straight to it; the heart in the corner leads back here
-  const own = account.spaces.filter((s) => s.kind !== DOUBLE);
-  if (!location.hash && own.length === 1) history.replaceState(null, '', `#/p/${own[0].code}`);
   window.addEventListener('hashchange', route);
   route();
 }
@@ -284,9 +286,9 @@ start();
 
 // ---------------------------------------------------------------- landing
 
+/** Starting or joining a couple or group: the first screen of a new account, and "Přidat pár nebo skupinu". */
 function renderLanding() {
   document.title = 'Kebábkův date picker';
-  const spaces = h('div', { class: 'my-spaces', 'aria-live': 'polite' });
 
   const createError = h('p', { class: 'error', role: 'alert' });
   const createLead = h('p', { class: 'muted' }, 'Vytvoř pár a pošli odkaz svému protějšku.');
@@ -360,8 +362,8 @@ function renderLanding() {
       heart('hero-heart'),
       h('h1', null, 'Kebábkův date picker'),
       h('p', { class: 'lead' }, 'Každý napíše, kdy nemůže. Kalendář vám ukáže dny, kdy to vyjde oběma.'),
+      account.spaces.length ? h('a', { class: 'link small', href: '#/' }, '← Zpět') : null,
     ),
-    spaces,
     h('div', { class: 'two-up' }, createForm, joinForm),
     h(
       'ol',
@@ -376,75 +378,6 @@ function renderLanding() {
   logoutLink.append(
     account.user ? h('span', { class: 'muted small' }, `Přihlášen(a) jako ${account.user.name} (${account.user.username}) · `) : null,
     logoutButton(),
-  );
-  showMySpaces(spaces);
-}
-
-// ---------------------------------------------------------------- your pair and groups (on the landing)
-
-async function showMySpaces(holder) {
-  const joined = account.spaces;
-  if (!joined.length) return;
-  holder.append(h('p', { class: 'muted small' }, 'Načítám tvoje páry a skupiny…'));
-  const results = await Promise.all(
-    joined.map(async ({ code, memberId }) => {
-      try {
-        const { couple } = await api(`/couples/${code}`);
-        const me = couple.members.find((m) => m.id === memberId);
-        return me ? { couple, me } : null;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  if (!holder.isConnected) return; // the page moved on meanwhile
-  const found = results.filter(Boolean).sort((a, b) => spaceTitle(a.couple).localeCompare(spaceTitle(b.couple), 'cs'));
-  const pairs = found.filter((x) => kindOf(x.couple) === COUPLE);
-  const groups = found.filter((x) => kindOf(x.couple) !== COUPLE);
-  holder.replaceChildren();
-  if (!found.length) return;
-  if (pairs.length) holder.append(spaceSection(pairs.length > 1 ? 'Tvoje páry' : 'Tvůj pár', pairs));
-  if (groups.length) holder.append(spaceSection('Tvoje skupiny', groups));
-  holder.classList.add('is-in');
-}
-
-function spaceSection(title, items) {
-  return h('section', { class: 'space-section' }, h('h2', null, title), h('ul', { class: 'space-list' }, items.map(spaceItem)));
-}
-
-const SPACE_KIND = { [GROUP]: 'Skupina', [DOUBLE]: 'Dvojité rande' };
-
-function peopleCount(n) {
-  if (n === 1) return '1 člověk';
-  return n < 5 ? `${n} lidi` : `${n} lidí`;
-}
-
-function spaceItem({ couple, me: mine }) {
-  const kind = kindOf(couple);
-  const today = dateKey(new Date());
-  const next = plansOf(couple).find((p) => p.status === ACCEPTED && p.date >= today);
-  const waiting = plansOf(couple).filter((p) => p.status === PROPOSED && p.date >= today && p.by !== mine.id && !answersOf(p)[mine.id]).length;
-  const alone = kind === COUPLE ? couple.members.length < 2 : kind === DOUBLE ? (couple.pairs ?? 0) < 2 : couple.members.length < 2;
-  const title = spaceTitle(couple) || (kind === GROUP ? 'Nová skupina' : 'Nový pár');
-  const details = [];
-  if (kind !== COUPLE) details.push(peopleCount(couple.members.length));
-  if (alone) details.push(kind === COUPLE ? 'čeká na protějšek' : kind === DOUBLE ? 'čeká na druhý pár' : 'čeká na ostatní');
-  if (next) details.push(`rande ${DAY_SHORT[weekday(parseDateKey(next.date))]} ${fmtDate(parseDateKey(next.date))}: ${next.text}`);
-  return h(
-    'li',
-    null,
-    h(
-      'a',
-      { class: 'card space-link', href: `#/p/${couple.code}` },
-      h(
-        'span',
-        { class: 'space-link__main' },
-        h('span', { class: 'space-link__title' }, kind === COUPLE ? null : h('span', { class: 'chip' }, SPACE_KIND[kind]), h('strong', null, title)),
-        h('span', { class: 'muted small' }, [`jako ${mine.name}`, ...details].join(' · ')),
-      ),
-      waiting ? h('span', { class: 'badge maybe' }, waiting === 1 ? 'Návrh pro tebe' : `${waiting} návrhy pro tebe`) : null,
-      h('span', { class: 'space-link__go', 'aria-hidden': 'true' }, '→'),
-    ),
   );
 }
 
@@ -524,6 +457,7 @@ function applyCouple(couple) {
   for (const [ideaId, vote] of Object.entries(view.pendingVotes ?? {})) setLocalVote(ideaId, vote);
   const before = view.meId;
   view.meId = couple.preview ? null : couple.me ?? null;
+  if (view.meId) storage.set('open', couple.code);
   if (view.meId !== before) view.schedule = null;
   // Only this page edits my schedule, so keep local edits that are not saved yet.
   if (view.meId && (!view.schedule || (!view.dirty && !view.saving))) {
@@ -827,12 +761,14 @@ async function startDouble(e) {
 
 // ---------------------------------------------------------------- main page
 
+const SPACE_KIND = { [GROUP]: 'Skupina', [DOUBLE]: 'Dvojité rande' };
+
 function topbar() {
   const mine = view.meId ? me() : null;
   return h(
     'header',
     { class: 'topbar' },
-    h('a', { href: '#/', class: 'brand' }, heart(), 'Kebábkův date picker'),
+    h('span', { class: 'brand' }, heart(), 'Kebábkův date picker'),
     kindOf(view.couple) === COUPLE ? null : spaceHeading(),
     mine ? whoMenu(mine) : null,
   );
@@ -844,8 +780,17 @@ function whoMenu(mine) {
     'div',
     { id: 'who-menu', class: 'who-menu', popover: 'auto', 'aria-label': mine.name },
     h('div', { class: 'who-menu__head' }, h('span', { class: 'who-avatar is-big', 'aria-hidden': 'true' }, initial(mine.name)), h('strong', null, mine.name)),
-    h('a', { class: 'who-menu__item', href: '#/', onclick: () => menu.hidePopover() },
-      h('span', null, 'Moje páry a skupiny'), h('span', { class: 'small muted' }, account.user ? `účet ${account.user.username}` : '')),
+    account.spaces.length > 1 ? h('p', { class: 'who-menu__label' }, 'Přepnout') : null,
+    account.spaces.length > 1
+      ? account.spaces.map((s) => h('a', {
+          class: 'who-menu__item who-menu__space',
+          href: `#/p/${s.code}`,
+          'aria-current': s.code === view.code ? 'page' : null,
+          onclick: () => menu.hidePopover(),
+        }, h('span', null, s.name || 'Nový pár'), s.kind === COUPLE ? null : h('span', { class: 'small muted' }, SPACE_KIND[s.kind])))
+      : null,
+    h('a', { class: 'who-menu__item', href: '#/novy', onclick: () => menu.hidePopover() },
+      h('span', null, '+ Přidat pár nebo skupinu'), h('span', { class: 'small muted' }, 'nový, nebo připojit kódem')),
     h('button', {
       type: 'button',
       role: 'switch',
