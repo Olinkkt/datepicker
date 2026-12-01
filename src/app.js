@@ -388,7 +388,9 @@ async function handleApi(req, res, url, store, mayCreate = () => true) {
 
   // GET /api/couples/:code: everything for its own people (their key); for anyone else only what joining needs
   if (parts.length === 3 && req.method === 'GET') {
-    return sendJson(res, 200, { couple: readerOf(req, couples, couple) ? out(couple) : preview(couple, couples) });
+    if (!readerOf(req, couples, couple)) return sendJson(res, 200, { couple: preview(couple, couples) });
+    ensureIdeas(couple);
+    return sendJson(res, 200, { couple: out(couple) });
   }
 
   // POST /api/couples/:code/calendar-link  { memberId, planId? }: a calendar file link that works for a few minutes.
@@ -508,11 +510,14 @@ async function handleApi(req, res, url, store, mayCreate = () => true) {
     if (couple.plans.some((p) => p.ideaId === idea.id && p.date === body.date && p.status !== DECLINED && p !== replaced)) {
       throw new HttpError(409, 'Tohle už v kalendáři je.');
     }
+    const agreed = couple.plans.find((p) => p.date === body.date && p.status === ACCEPTED);
+    if (agreed) throw new HttpError(409, `Ten den už máte domluvené: ${agreed.text}.`);
     if (couple.plans.length >= MAX_PLANS) throw new HttpError(413, 'Plánů je už moc. Nějaké smaž.');
     if (replaced) answerPlan(couple, replaced, member.id, DECLINED); // another date means "not this one"
     const plan = { id: randomUUID(), ideaId: idea.id, text: idea.text, date: body.date, time, by: member.id, answers: {}, status: PROPOSED, at: new Date().toISOString() };
     plan.status = planStatusFor(plan, couple.members);
     couple.plans.push(plan);
+    closeClashes(couple, plan);
     store.save();
     return sendJson(res, 201, { plan, couple: out(couple) });
   }
@@ -771,18 +776,33 @@ function ensureIdeas(couple) {
     const other = couple.members.find((m) => m.id !== plan.by);
     if (other && plan.status !== PROPOSED) plan.answers[other.id] = plan.status;
   }
+  // plans made before "one date a day": an agreed date closes the open proposals of its day
+  for (const plan of couple.plans) closeClashes(couple, plan);
 }
 
 function answerPlan(couple, plan, memberId, answer) {
   plan.answers = { ...(plan.answers ?? {}), [memberId]: answer };
   plan.status = planStatusFor(plan, couple.members);
   if (plan.status !== PROPOSED) plan.answeredAt ??= new Date().toISOString();
+  closeClashes(couple, plan);
 }
 
 /** When people join, open proposals are counted again (a settled one stays settled). */
 function settlePlans(couple) {
   ensureIdeas(couple);
   for (const plan of couple.plans) if (plan.status === PROPOSED) plan.status = planStatusFor(plan, couple.members);
+  for (const plan of couple.plans) closeClashes(couple, plan);
+}
+
+/** One date a day: once a plan is agreed, the other open proposals for that day are off. */
+function closeClashes(couple, plan) {
+  if (plan.status !== ACCEPTED) return;
+  for (const other of couple.plans) {
+    if (other === plan || other.date !== plan.date || other.status !== PROPOSED) continue;
+    other.status = DECLINED;
+    other.clash = { id: plan.id, text: plan.text };
+    other.answeredAt ??= new Date().toISOString();
+  }
 }
 
 // ---------------------------------------------------------------- couples, friend groups and double dates

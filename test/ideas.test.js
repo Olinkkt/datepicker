@@ -184,3 +184,23 @@ test('long Czech titles are folded without breaking a letter and read back the s
   assert.equal(back, `Rande: ${text}`);
   assert.ok(unfolded.includes('DTSTART:20261224T193000') && unfolded.includes('DTEND:20261224T213000'));
 });
+
+test('one date a day: agreeing to one closes the other proposals for that day and blocks new ones', async () => {
+  const { code, anna, tomas } = await matched();
+  for (const who of [anna, tomas]) await api(`/api/couples/${code}/members/${who}/votes/s07`, 'PUT', { vote: 'yes' });
+  const propose = (body) => api(`/api/couples/${code}/plans`, 'POST', body);
+  const kino = (await propose({ memberId: anna, ideaId: 's03', date: dayKey(2), time: 1020 })).body.plan;
+  const hike = (await propose({ memberId: anna, ideaId: 's07', date: dayKey(2), time: 1020 })).body.plan;
+  const otherDay = (await propose({ memberId: anna, ideaId: 's07', date: dayKey(3) })).body.plan;
+
+  const yes = await api(`/api/couples/${code}/plans/${kino.id}`, 'PUT', { memberId: tomas, answer: 'accepted' });
+  const byId = Object.fromEntries(yes.body.couple.plans.map((p) => [p.id, p]));
+  assert.equal(byId[kino.id].status, 'accepted');
+  assert.equal(byId[hike.id].status, 'declined');
+  assert.deepEqual(byId[hike.id].clash, { id: kino.id, text: 'Kino' });
+  assert.equal(byId[otherDay.id].status, 'proposed', 'another day stays open');
+
+  const blocked = await propose({ memberId: tomas, ideaId: 's07', date: dayKey(2) });
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.body.error, /Kino/);
+});
