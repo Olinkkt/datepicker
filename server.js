@@ -5,11 +5,14 @@ import { createApp, createStore } from './src/app.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
-// Settings that must not be in git (the password) live in .env; see .env.example.
-try {
-  process.loadEnvFile(path.join(root, '.env'));
-} catch (err) {
-  if (err.code !== 'ENOENT') throw err;
+// Settings that must not be in git (the password) live in .env; see .env.example. A .env.local (for a test
+// password on your own computer) is read first, and a file never overrides what is already set, so it wins.
+for (const file of ['.env.local', '.env']) {
+  try {
+    process.loadEnvFile(path.join(root, file));
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
 }
 const port = Number(process.env.PORT) || 3000;
 const dataFile = process.env.DATA_FILE || path.join(root, 'data', 'db.json');

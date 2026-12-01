@@ -75,7 +75,7 @@ Settings, via environment variables:
 ### Password
 
 The whole app sits behind one shared password. Copy `.env.example` to `.env` (git-ignored, never commit it) and
-set `APP_PASSWORD`; the server reads `.env` on start and refuses to start without a password unless
+set `APP_PASSWORD` (for a test password on your own computer, `.env.local` works too and wins over `.env`); the server reads them on start and refuses to start without a password unless
 `ALLOW_NO_PASSWORD=1` is set. Without the password every address shows a login page instead, and the API answers
 401. Nothing else goes out before the password: the login page is one self-contained response (its style and
 script inline, allowed by their exact hashes; no stylesheet, script file, icon or web font is loaded), kept in
