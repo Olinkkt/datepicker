@@ -138,8 +138,12 @@ otherwise, because anyone can send those headers.
   containers, `replicas: 2`, a cluster) would keep its own stale copy and overwrite the other's changes. One
   process comfortably holds a few hundred spaces; past that, spaces would need to be read from SQLite per request.
 - `public/index.html`, `public/app.js` and `public/styles.css` are the app, written in plain JavaScript with no
-  build step.
-- `public/planner.js` is the scheduling logic (shared by the browser and the tests).
+  build step. `app.js` only starts it; each part of the page is a module in `public/ui/`: `core.js` (state,
+  elements, the API, toasts), `pages.js` (moving between pages, the landing page), `who.js`, `shell.js` (top bar,
+  tabs, invites), `schedule.js` (your week and saving it), `calendar.js`, `ideas.js` (swipe deck, matches) and
+  `plans.js`. A new file there also goes in the service worker's list (`public/sw.js`).
+- `public/planner.js` (scheduling), `public/ideas.js` (ideas and plans) and `public/spaces.js` (couple, group,
+  double date) hold no DOM code and are shared by the browser, the server and the tests.
 
 ## Security
 
