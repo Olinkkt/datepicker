@@ -922,7 +922,7 @@ function renderCouple() {
   const tabs = tabsOf();
   if (!tabs.some((t) => t.id === view.tab)) view.tab = tabs[0].id;
   const panels = {
-    ideas: [inviteOpen() ? inviteCard() : null, ideasCard()],
+    ideas: [inviteOpen() ? inviteCard() : null, ideasCard(), ideaCards()],
     calendar: [weeklyCard(), calendarCard()],
     double: [doubleCard()],
   };
@@ -1787,13 +1787,22 @@ function ideasCard() {
       h('p', { class: 'muted' }, others().length > 1 ? 'Doprava chci, doleva nechci. Co chce většina, je shoda.' : others().length ? `Doprava chci, doleva nechci. Když to chce i ${theOthers()}, máte shodu.` : 'Doprava chci, doleva nechci. Shody uvidíte, až se připojí protějšek.'),
       h('span', { id: 'deck-count', class: 'deck-count' }, deckCountText()),
     ),
-    h(
-      'div',
-      { class: 'ideas-layout' },
-      h('div', { id: 'deck', class: 'deck-wrap' }, deckView()),
-      h('div', { class: 'ideas-side' }, ideaForm(), h('div', { id: 'idea-lists', class: 'idea-lists' }, ideaLists())),
-    ),
+    h('div', { id: 'deck', class: 'deck-wrap' }, deckView()),
   );
+}
+
+/** Under the deck: adding your own idea (with the ones you added), then the matches. */
+function ideaCards() {
+  return [
+    h(
+      'section',
+      { class: 'card stack idea-add', 'aria-labelledby': 'idea-add-h' },
+      h('h2', { id: 'idea-add-h' }, 'Máš nápad?'),
+      ideaForm(),
+      h('div', { id: 'my-ideas', class: 'idea-lists' }, myIdeas()),
+    ),
+    h('section', { class: 'card stack', 'aria-labelledby': 'matches-h' }, h('div', { id: 'idea-lists', class: 'idea-lists' }, ideaLists())),
+  ];
 }
 
 function deckCountText() {
@@ -1998,11 +2007,11 @@ function ideaForm() {
           applyCouple(couple);
           input.value = '';
           refreshIdeas();
-          toast(others().length ? `Přidáno. ${capitalize(theOthers())} ho uvidí mezi nápady.` : 'Přidáno.', 'saved', 2400);
+          toast('Přidáno', 'saved', 2000);
         });
       },
     },
-    h('label', { for: 'idea-text' }, 'Máš nápad? Přidej ho'),
+    h('label', { for: 'idea-text', class: 'muted small' }, 'Přidej ho do balíčku, objeví se i ostatním.'),
     h('div', { class: 'idea-form__row' }, input, h('button', { type: 'submit', class: 'btn primary' }, 'Přidat')),
     error,
   );
@@ -2011,12 +2020,11 @@ function ideaForm() {
 
 function ideaLists() {
   const matches = matchesOf(view.couple);
-  const mine = allIdeas(view.couple).filter((i) => i.by === view.meId);
   const matchIds = new Set(matches.map((i) => i.id));
   const fresh = new Set(matches.filter((i) => !view.knownMatches.has(i.id)).map((i) => i.id));
   view.knownMatches = matchIds;
 
-  const out = [h('h3', null, 'Shody')];
+  const out = [h('h2', { id: 'matches-h' }, 'Shody')];
   if (!others().length) {
     out.push(h('p', { class: 'muted small' }, kindOf(view.couple) === COUPLE ? 'Shody uvidíš, až se připojí tvůj protějšek a začne swipovat.' : 'Shody uvidíš, až se připojí ostatní a začnou swipovat.'));
   } else if (!matches.length) {
@@ -2060,29 +2068,33 @@ function ideaLists() {
     );
   }
 
-  if (mine.length) {
-    out.push(
-      h('h3', null, 'Tvoje nápady'),
-      h(
-        'ul',
-        { class: 'idea-list mine' },
-        mine.map((i) =>
-          h(
-            'li',
-            null,
-            h('span', { class: 'idea-list__text' }, i.text),
-            matchIds.has(i.id) ? h('span', { class: 'chip' }, 'shoda') : null,
-            h('button', { type: 'button', class: 'icon-btn remove', 'aria-label': `Smazat nápad ${i.text}`, onclick: () => deleteIdea(i) }, '×'),
-          ),
-        ),
-      ),
-    );
-  }
-
   // a new match: announce it once (the partner's swipe arrives with the poll)
   const newest = matches.find((i) => fresh.has(i.id));
   if (newest) queueMatch(newest);
   return out;
+}
+
+/** The ideas you added yourself, each with a way to delete it. */
+function myIdeas() {
+  const mine = allIdeas(view.couple).filter((i) => i.by === view.meId);
+  if (!mine.length) return [];
+  const matchIds = new Set(matchesOf(view.couple).map((i) => i.id));
+  return [
+    h('h3', null, 'Tvoje nápady'),
+    h(
+      'ul',
+      { class: 'idea-list mine' },
+      mine.map((i) =>
+        h(
+          'li',
+          null,
+          h('span', { class: 'idea-list__text' }, i.text),
+          matchIds.has(i.id) ? h('span', { class: 'chip' }, 'shoda') : null,
+          h('button', { type: 'button', class: 'icon-btn remove', 'aria-label': `Smazat nápad ${i.text}`, onclick: () => deleteIdea(i) }, '×'),
+        ),
+      ),
+    ),
+  ];
 }
 
 async function deleteIdea(idea) {
@@ -2109,6 +2121,11 @@ function refreshIdeas(force = false) {
   if (lists && (force || !listsBusy)) {
     lists.replaceChildren();
     append(lists, ideaLists());
+  }
+  const myList = document.getElementById('my-ideas');
+  if (myList && (force || !myList.contains(document.activeElement))) {
+    myList.replaceChildren();
+    append(myList, myIdeas());
   }
   const deckEl = document.getElementById('deck');
   if (!deckEl || view.dragging || view.swiping) return;

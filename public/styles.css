@@ -1457,20 +1457,6 @@ p.note {
   margin-top: 1rem;
 }
 
-.ideas-layout {
-  display: grid;
-  gap: 2rem;
-}
-
-@media (min-width: 760px) {
-  .ideas-side {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-    padding-top: 1.5rem;
-    border-top: 1px solid var(--line);
-  }
-}
-
 .ideas {
   position: relative;
   overflow: hidden;
@@ -1886,11 +1872,6 @@ p.note {
   40% { transform: scale(0.97); }
 }
 
-.ideas-side {
-  display: grid;
-  gap: 1.25rem;
-}
-
 .idea-form {
   display: grid;
   gap: 0.5rem;
@@ -1913,6 +1894,10 @@ p.note {
 
 .idea-lists h3 {
   margin: 0.5rem 0 0;
+}
+
+.idea-lists:empty {
+  display: none;
 }
 
 .idea-list {
