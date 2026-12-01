@@ -161,3 +161,9 @@ test('suggested slots are the soonest surely-free days first, then the "depends"
   assert.equal(maybes[0].status, MAYBE);
   assert.equal(maybes[0].date.getDate(), 7);
 });
+
+test('suggested slots skip days that already have a date', () => {
+  const people = [{ name: 'Anna', schedule: schedule() }, { name: 'Tomáš', schedule: schedule() }];
+  const slots = suggestSlots(people, { now: MONDAY, limit: 2, taken: new Set([key(0), key(1)]) });
+  assert.deepEqual(slots.map((s) => s.date.getDate()), [9, 10]);
+});

@@ -290,10 +290,10 @@ export function suggestedStart(date, from, to) {
 
 /**
  * Times to suggest for a match, soonest first: days when everyone is surely free, then the "depends" ones.
- * Each item: { date, status, from, to, start, dependsOn }.
+ * Days in `taken` (date keys that already have a date) are skipped. Each item: { date, status, from, to, start, dependsOn }.
  */
-export function suggestSlots(people, { now = new Date(), days = 28, limit = 5 } = {}) {
-  const found = findBestDays(people, { now, days, limit: days });
+export function suggestSlots(people, { now = new Date(), days = 28, limit = 5, taken = new Set() } = {}) {
+  const found = findBestDays(people, { now, days, limit: days }).filter((d) => !taken.has(dateKey(d.date)));
   const rank = (d) => (d.status === FREE ? 0 : 1);
   found.sort((a, b) => rank(a) - rank(b) || a.date - b.date);
   return found.slice(0, limit).map((d) => ({ ...d, start: suggestedStart(d.date, d.from, d.to) }));

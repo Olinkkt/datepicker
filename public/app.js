@@ -2187,7 +2187,7 @@ function queueMatch(idea) {
 
 function showMatch(idea) {
   const v = view;
-  const state = { idea, slots: suggestSlots(people(), { days: PLAN_DAYS, limit: 5 }), index: 0, busy: false };
+  const state = { idea, slots: suggestSlots(people(), { days: PLAN_DAYS, limit: 5, taken: takenDays() }), index: 0, busy: false };
   const dialog = h('dialog', { class: 'match-dialog', 'aria-labelledby': 'match-h' });
   dialog.addEventListener('cancel', (e) => {
     e.preventDefault();
@@ -2341,10 +2341,16 @@ const planWhen = (plan) => `${dayTitle(parseDateKey(plan.date))}${plan.time == n
 /** The same inside a sentence: "…, středa 2. 12. v 17:00". */
 const planWhenInline = (plan) => planWhen(plan).toLocaleLowerCase('cs');
 
-/** Upcoming plans worth listing: not past, and a declined one only for whoever proposed it. */
+/** Upcoming plans worth listing: not past, and a declined one only for whoever proposed it (not one another date replaced). */
 function upcomingPlans() {
   const today = todayKey();
-  return plansOf(view.couple).filter((p) => p.date >= today && (p.status !== DECLINED || p.by === view.meId));
+  return plansOf(view.couple).filter((p) => p.date >= today && (p.status !== DECLINED || (p.by === view.meId && !p.clash)));
+}
+
+/** Days from today that already have a date, proposed or agreed: one date a day. */
+function takenDays() {
+  const today = todayKey();
+  return new Set(plansOf(view.couple).filter((p) => p.date >= today && p.status !== DECLINED).map((p) => p.date));
 }
 
 /** What the calendar says about a proposed date, for whoever is asked. */
@@ -2461,7 +2467,8 @@ function planForm({ idea = null, date = null, replaces, heading, onCancel }) {
   let quick = null;
   if (!date) {
     dateInput = h('input', { id: `plan-date-${uid}`, type: 'date', min: todayKey(), required: true });
-    const best = findBestDays(people(), { days: PLAN_DAYS, limit: 3 });
+    const taken = takenDays();
+    const best = findBestDays(people(), { days: PLAN_DAYS, limit: PLAN_DAYS }).filter((d) => !taken.has(dateKey(d.date))).slice(0, 3);
     const chips = best.map((d) =>
       h(
         'button',
@@ -2753,6 +2760,8 @@ function announcePlanChanges() {
     } else if (was === PROPOSED && plan.status === ACCEPTED && (message?.[2] ?? 0) < 1) {
       const who = view.couple.members.length > 2 ? 'Většina souhlasí' : `${nameOf(otherThan(plan.by))} souhlasí`;
       if (plan.by === view.meId || answersOf(plan)[view.meId]) message = [`${who}: ${plan.text}, ${planWhenInline(plan)}`, 'match', 1];
+    } else if (was === PROPOSED && plan.status === DECLINED && plan.clash && !message) {
+      message = [`Návrh „${plan.text}“ padá: ten den už máte domluvené ${plan.clash.text}.`, '', 0];
     } else if (was === PROPOSED && plan.by === view.meId && plan.status === DECLINED && !message) {
       const who = view.couple.members.length > 2 ? 'Většina nemůže' : `${nameOf(otherThan(plan.by))} ten den nemůže`;
       message = [`${who}: ${plan.text}`, '', 0];
