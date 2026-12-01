@@ -134,6 +134,9 @@ otherwise, because anyone can send those headers.
 - `src/auth.js` is signing up, logging in and sessions; `src/store.js` is the SQLite database (`node:sqlite`).
   Each couple, group and double date is one row of JSON (kept in memory, written on every change); accounts,
   sessions and memberships are tables.
+- Because the spaces live in memory, **run exactly one server process per database file**. A second copy (two
+  containers, `replicas: 2`, a cluster) would keep its own stale copy and overwrite the other's changes. One
+  process comfortably holds a few hundred spaces; past that, spaces would need to be read from SQLite per request.
 - `public/index.html`, `public/app.js` and `public/styles.css` are the app, written in plain JavaScript with no
   build step.
 - `public/planner.js` is the scheduling logic (shared by the browser and the tests).

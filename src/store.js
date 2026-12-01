@@ -1,6 +1,7 @@
 // The data lives in one SQLite file (node:sqlite, built into Node). Each couple, group or double date is one row
 // holding its JSON, kept in memory as store.data.couples and written back on every save. Accounts, login sessions
 // and who is who in which space are real tables.
+// Only one process may use a database file: another one would hold its own copy of the spaces and overwrite them.
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
