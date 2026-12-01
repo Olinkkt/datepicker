@@ -157,6 +157,17 @@ function draw(info, open) {
     ),
     inSpace
       ? el('div', { class: 'dev-section' },
+          el('p', { class: 'dev-label' }, 'Testování'),
+          ctx.meId && ctx.members > 1
+            ? action('Partner chce všechno', 'další swipe = shoda', async () => {
+                await devApi(`/couples/${ctx.code}/others-yes`, { memberId: ctx.meId });
+                reloadTo();
+              })
+            : null,
+        )
+      : null,
+    inSpace
+      ? el('div', { class: 'dev-section' },
           el('p', { class: 'dev-label' }, 'Reset tohoto prostoru'),
           ctx.meId ? action('Moje swipy', 'jen ty', resetSpace('mine')) : null,
           action('Všechny swipy', 'všichni', resetSpace('votes')),

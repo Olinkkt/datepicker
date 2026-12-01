@@ -65,3 +65,11 @@ test('an unknown reset is refused and wipe removes every space', async () => {
   assert.deepEqual(on.store.data.couples, {});
   assert.equal((await json(on.base, '/api/dev', 'GET')).body.couples, 0);
 });
+
+test('others-yes makes everyone else want every idea, so my next yes is a match', async () => {
+  const { code, anna, tomas } = await pairWithData(on.base);
+  assert.equal((await json(on.base, `/api/dev/couples/${code}/others-yes`, 'POST', { memberId: anna })).status, 200);
+  const c = on.store.data.couples[code];
+  assert.equal(c.votes[tomas].s05, 'yes');
+  assert.equal(c.votes[anna].s05, undefined);
+});

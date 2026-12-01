@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { migrateData } from './migrate.js';
 import { calendarFile } from './ics.js';
 import {
-  ACCEPTED, DECLINED, MAX_IDEA, MAX_IDEAS, MAX_PLANS, NO, PROPOSED, YES, cleanIdea, hasIdea, isStarterId, matchesOf, planStatusFor,
+  ACCEPTED, DECLINED, MAX_IDEA, MAX_IDEAS, MAX_PLANS, NO, PROPOSED, YES, allIdeas, cleanIdea, hasIdea, isStarterId, matchesOf, planStatusFor,
 } from '../public/ideas.js';
 import { emptySchedule } from '../public/planner.js';
 
@@ -586,6 +586,7 @@ const RESETS = ['mine', 'votes', 'ideas', 'plans', 'schedules', 'all'];
 /**
  * GET  /api/dev                              { enabled, couples }
  * POST /api/dev/couples/:code/reset  { what, memberId? }  clears part of one space; members stay
+ * POST /api/dev/couples/:code/others-yes  { memberId }  everyone else wants every idea (to try a match)
  * POST /api/dev/wipe                                     deletes every space
  */
 async function handleDev(req, res, url, store) {
@@ -594,6 +595,18 @@ async function handleDev(req, res, url, store) {
   if (parts.length === 2 && req.method === 'GET') return sendJson(res, 200, { enabled: true, couples: Object.keys(couples).length });
   if (parts.length === 3 && parts[2] === 'wipe' && req.method === 'POST') {
     for (const code of Object.keys(couples)) delete couples[code];
+    store.save();
+    return sendJson(res, 200, { ok: true });
+  }
+  if (parts.length === 5 && parts[2] === 'couples' && parts[4] === 'others-yes' && req.method === 'POST') {
+    const couple = couples[String(parts[3]).toUpperCase()];
+    if (!couple) throw new HttpError(404, 'Tenhle prostor neexistuje.');
+    const { memberId } = await readJson(req);
+    ensureIdeas(couple);
+    for (const m of couple.members) {
+      if (m.id === memberId) continue;
+      for (const idea of allIdeas(couple)) setVote(couple, m.id, idea.id, YES);
+    }
     store.save();
     return sendJson(res, 200, { ok: true });
   }
