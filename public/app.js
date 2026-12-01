@@ -194,7 +194,7 @@ const kindOf = (c) => c?.kind ?? COUPLE;
 function spaceTitle(c) {
   if (c.title) return c.title;
   if (kindOf(c) === DOUBLE) {
-    return (c.links ?? []).map((code) => namesLabel(c.members.filter((m) => m.from === code))).filter(Boolean).join(' + ');
+    return [0, 1].map((pair) => namesLabel(c.members.filter((m) => m.pair === pair))).filter(Boolean).join(' + ');
   }
   return namesLabel(c.members);
 }
@@ -404,7 +404,7 @@ function spaceItem({ couple, me: mine }) {
   const today = dateKey(new Date());
   const next = plansOf(couple).find((p) => p.status === ACCEPTED && p.date >= today);
   const waiting = plansOf(couple).filter((p) => p.status === PROPOSED && p.date >= today && p.by !== mine.id && !answersOf(p)[mine.id]).length;
-  const alone = kind === COUPLE ? couple.members.length < 2 : kind === DOUBLE ? (couple.links ?? []).length < 2 : couple.members.length < 2;
+  const alone = kind === COUPLE ? couple.members.length < 2 : kind === DOUBLE ? (couple.pairs ?? 0) < 2 : couple.members.length < 2;
   const title = spaceTitle(couple) || (kind === GROUP ? 'Nová skupina' : 'Nový pár');
   const details = [];
   if (kind !== COUPLE) details.push(peopleCount(couple.members.length));
@@ -541,6 +541,8 @@ function applyCouple(couple) {
   storage.set('last', couple.code);
   storage.set('last-names', spaceTitle(couple));
   if (kindOf(couple) === COUPLE) storage.set('last-couple', couple.code);
+  // a double date doesn't say which couple you came from, so this device remembers it for "Zpět na váš pár"
+  if (kindOf(couple) === COUPLE && view.meId) storage.set(`home:${view.meId}`, couple.code);
   // a double date knows its people from their couples: who this browser is there, it is here too
   if (!view.meId && kindOf(couple) === DOUBLE) {
     const known = couple.members.find((m) => storage.get(`key:${m.id}`));
@@ -619,6 +621,7 @@ async function chooseMe(memberId) {
   }
   view.meId = memberId;
   storage.set(`me:${view.code}`, memberId);
+  if (kindOf(view.couple) === COUPLE) storage.set(`home:${memberId}`, view.code);
   view.schedule = normalizeSchedule(view.couple.schedules[memberId]);
   view.dirty = false;
   view.weeklyOpen = null;
@@ -699,7 +702,7 @@ function joinHeading(members) {
 function renderDoubleWho() {
   const c = view.couple;
   const parts = [topbar()];
-  if ((c.links ?? []).length < 2) {
+  if ((c.pairs ?? 0) < 2) {
     const error = h('p', { class: 'error', role: 'alert' });
     const suggested = storage.get('last-couple');
     const form = h(
@@ -726,7 +729,8 @@ function renderDoubleWho() {
       h('label', { for: 'code' }, 'Kód vašeho páru'),
       h('input', {
         id: 'code', name: 'code', autocomplete: 'off', autocapitalize: 'characters', placeholder: 'Např. K7QX2MPA', required: true,
-        value: suggested && !(c.links ?? []).includes(suggested) ? suggested : '',
+        // this device's couple, unless it is already in (then someone here is one of the people)
+        value: suggested && !c.members.some((m) => storage.get(`key:${m.id}`)) ? suggested : '',
       }),
       h('button', { type: 'submit', class: 'btn primary go' }, 'Připojit náš pár'),
       error,
@@ -738,7 +742,7 @@ function renderDoubleWho() {
       h(
         'section',
         { class: 'card stack center' },
-        h('h2', null, (c.links ?? []).length < 2 ? 'Nebo jsi už tady?' : 'Kdo jsi?'),
+        h('h2', null, (c.pairs ?? 0) < 2 ? 'Nebo jsi už tady?' : 'Kdo jsi?'),
         h('div', { class: 'who-buttons' }, c.members.map((m) => h('button', { class: 'btn big', type: 'button', onclick: () => chooseMe(m.id) }, m.name))),
       ),
     );
@@ -858,7 +862,7 @@ function spaceHeading() {
     { class: 'space-title' },
     h('span', { class: 'chip' }, kindOf(c) === DOUBLE ? 'Dvojité rande' : 'Skupina'),
     h('strong', null, spaceTitle(c) || 'Nová skupina'),
-    kindOf(c) === DOUBLE && mine?.from ? h('a', { class: 'link small', href: `#/p/${mine.from}` }, 'Zpět na váš pár') : null,
+    kindOf(c) === DOUBLE && mine && storage.get(`home:${mine.id}`) ? h('a', { class: 'link small', href: `#/p/${storage.get(`home:${mine.id}`)}` }, 'Zpět na váš pár') : null,
   );
 }
 
@@ -881,7 +885,7 @@ function renderCouple() {
 /** The invite stays while there is room: a couple until two, a group until eight, a double date until two couples. */
 function inviteOpen() {
   const c = view.couple;
-  if (kindOf(c) === DOUBLE) return (c.links ?? []).length < 2;
+  if (kindOf(c) === DOUBLE) return (c.pairs ?? 0) < 2;
   return c.members.length < MAX_MEMBERS[kindOf(c)];
 }
 

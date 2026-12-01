@@ -106,7 +106,11 @@ test('a double date links two couples; each week stays in its own couple', async
   const linked = await api(`/api/couples/${code}/couples`, 'POST', { code: b.couple.code.toLowerCase(), memberId: b.memberId });
   assert.equal(linked.status, 200);
   const d = linked.body.couple;
-  assert.deepEqual(d.members.map((m) => [m.name, m.from]), [['Anna', a.couple.code], ['Tomáš', a.couple.code], ['Eva', b.couple.code], ['Petr', b.couple.code]]);
+  assert.deepEqual(d.members.map((m) => [m.name, m.pair]), [['Anna', 0], ['Tomáš', 0], ['Eva', 1], ['Petr', 1]]);
+  assert.equal(d.pairs, 2);
+  // the couples' own codes would open their private pages: a double date never shows them
+  const seen = JSON.stringify((await api(`/api/couples/${code}`)).body);
+  assert.ok(!seen.includes(a.couple.code) && !seen.includes(b.couple.code), 'no couple codes in a double date');
   assert.deepEqual(d.schedules[a.memberId].weekly.map((r) => r.note), ['škola'], "Anna's week comes from her couple");
 
   const zoe = (await api('/api/couples', 'POST', { name: 'Zoe' })).body;

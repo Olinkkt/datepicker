@@ -518,10 +518,16 @@ function actingMember(req, couples, space, id) {
   return member;
 }
 
-/** What the browser gets: never a key hash; whether each person has a key yet; a double date's schedules. */
+/**
+ * What the browser gets: never a key hash, only whether each person has a key yet. A double date never names its
+ * couples' codes (they open each couple's own page): its people say only which couple they came with, as 0 or 1.
+ */
 function publicSpace(c, couples) {
-  const members = c.members.map(({ keyHash, ...m }) => ({ ...m, claimed: Boolean(homeMember(couples, c, m)?.keyHash) }));
-  return kindOf(c) === DOUBLE ? { ...c, members, schedules: doubleSchedules(c, couples) } : { ...c, members };
+  const claimed = (m) => Boolean(homeMember(couples, c, m)?.keyHash);
+  if (kindOf(c) !== DOUBLE) return { ...c, members: c.members.map(({ keyHash, ...m }) => ({ ...m, claimed: claimed(m) })) };
+  const { links, ...rest } = c;
+  const members = c.members.map(({ keyHash, from, ...m }) => ({ ...m, pair: links.indexOf(from), claimed: claimed({ ...m, from }) }));
+  return { ...rest, pairs: links.length, members, schedules: doubleSchedules(c, couples) };
 }
 
 /** Couples made before ideas existed get them on first use. */
