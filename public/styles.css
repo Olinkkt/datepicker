@@ -1291,16 +1291,12 @@ p.note {
   width: 100%;
   min-height: 44px;
   padding: 0.625rem 0.875rem;
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--both);
+  border: 0;
   border-radius: 14px;
-  background: var(--surface);
+  background: var(--cell);
+  color: var(--ink);
   text-align: left;
   cursor: pointer;
-}
-
-.best__item.maybe {
-  border-left-color: var(--maybe);
 }
 
 .best__date {
@@ -1316,10 +1312,14 @@ p.note {
   margin-left: auto;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .best__item:hover {
-    border-color: var(--accent);
+    background: color-mix(in srgb, var(--cell) 70%, var(--line));
   }
+}
+
+.best__item:active {
+  background: color-mix(in srgb, var(--cell) 70%, var(--line));
 }
 
 /* the chosen day */
@@ -2262,12 +2262,6 @@ p.note {
 .icon-btn:active:not(:disabled),
 .cal-day:active:not(:disabled) {
   transform: scale(0.94);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .best__item:hover {
-    border-color: var(--accent);
-  }
 }
 
 /* the first draw of a page: cards rise into place one after another */
